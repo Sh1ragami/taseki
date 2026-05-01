@@ -1,6 +1,20 @@
 # 4班 チーム開発プロジェクト
 
-## Nouveau Pig
+### アプリ名 Nouveau Pig
+### [４班　Jiraページ](https://26sd04.atlassian.net/jira/software/projects/SD04/summary)
+
+### メンバー構成
+
+| 氏名 | 役割 | 担当 | アカウント |
+| :--- | :--- | :--- | :--- |
+| 東　流生 | リーダー | アプリ | [@ruihigashi](https://github.com/ruihigashi) |
+| 内野　愛美 | サブリーダー | アプリ | [@uchinomanami](https://github.com/uchinomanami) |
+| 桝崎　達也 | メンバー | アプリ | [@username](https://github.com/...) |
+| 早川　政輝 | メンバー | アプリ | [@username](https://github.com/...) |
+| 白神︀　晴陽 | メンバー | ロボット | [@Sh1ragami](https://github.com/sh1ragami) |
+| 黒木　耀太 | メンバー | ロボット | [@username](https://github.com/...) |
+| 関　美優 | メンバー | ロボット | [@miyuseki](https://github.com/miyuseki) |
+
 
 ## プロジェクト構成
 
