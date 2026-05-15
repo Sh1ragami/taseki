@@ -30,3 +30,5 @@ flutter run で起動
 Flutterアプリとロボット本体を仲介するバックエンドサーバ
 
 python main.py で起動
+
+カメ型ロボット(仮)🐢
