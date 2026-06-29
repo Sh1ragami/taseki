@@ -6,12 +6,14 @@ interface MonsterRendererProps {
   monster: Monster;
   animationState: "idle" | "work" | "sleep" | "dead";
   size?: number; // Visual size in pixels
+  isSummonMode?: boolean;
 }
 
 export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
   monster,
   animationState,
   size,
+  isSummonMode,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -22,16 +24,17 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     // --- 1. Scene, Camera, Renderer Setup ---
     const scene = new THREE.Scene();
     
-    // Determine dimensions (fit parent if size is not provided)
     let width = size || container.clientWidth || 300;
     let height = size || container.clientHeight || 300;
 
     const camera = new THREE.PerspectiveCamera(40, width / height, 1, 1000);
-    // Position camera dynamically based on fullscreen vs pocket mode
-    if (size) {
+    
+    // Position camera initially
+    if (isSummonMode) {
+      camera.position.set(0, 70, 160); // High and far start position
+    } else if (size) {
       camera.position.set(0, 48, 105);
     } else {
-      // Fullscreen mode - position camera slightly lower for dynamic landscape HUD view
       camera.position.set(0, 42, 105);
     }
     
@@ -42,9 +45,8 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
 
-    // Resize Handler for Fullscreen Fluid Layouts
     const handleResize = () => {
-      if (size) return; // Keep fixed size if specified
+      if (size) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
       camera.aspect = w / h;
@@ -53,18 +55,17 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     };
 
     window.addEventListener("resize", handleResize);
-    // Timeout buffer to ensure layout container has fully mounted
     let resizeTimeout: number;
     if (!size) {
       resizeTimeout = window.setTimeout(handleResize, 100);
     }
 
     // --- 2. Lighting ---
-    // Warm sunny day lighting
-    const ambientLight = new THREE.AmbientLight(0xfffaed, 0.65);
+    // High-intensity light for summon mode, otherwise sunny day light
+    const ambientLight = new THREE.AmbientLight(0xfffaed, isSummonMode ? 0.3 : 0.65);
     scene.add(ambientLight);
 
-    const dirLight = new THREE.DirectionalLight(0xfff4db, 1.3);
+    const dirLight = new THREE.DirectionalLight(0xfff4db, isSummonMode ? 0.5 : 1.3);
     dirLight.position.set(25, 65, 35);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.width = 512;
@@ -72,46 +73,45 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     dirLight.shadow.bias = -0.001;
     scene.add(dirLight);
 
-    // --- 3. Platform & Nature Stage ---
+    // --- 3. Platform Stage ---
     const stageGroup = new THREE.Group();
     scene.add(stageGroup);
 
-    // Transparent Shadow Receiver Plane
     const groundGeom = new THREE.PlaneGeometry(350, 350);
-    const groundMat = new THREE.ShadowMaterial({
-      opacity: 0.45
-    });
+    const groundMat = new THREE.ShadowMaterial({ opacity: 0.45 });
     const ground = new THREE.Mesh(groundGeom, groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = 0;
     ground.receiveShadow = true;
     stageGroup.add(ground);
 
-    // Ancient stone pedestal cylinder
     const cylinderGeom = new THREE.CylinderGeometry(19, 21, 3, 24);
     const cylinderMat = new THREE.MeshPhongMaterial({
-      color: 0x767066, // Weathered gray stone
+      color: 0x767066,
       shininess: 12,
       flatShading: true
     });
     const pedestal = new THREE.Mesh(cylinderGeom, cylinderMat);
-    pedestal.position.y = 1.5; // Sit slightly on the grass
+    pedestal.position.y = 1.5;
     pedestal.receiveShadow = true;
     pedestal.castShadow = true;
     stageGroup.add(pedestal);
 
-    // --- 4. Voxel Monster Construction ---
+    // --- 4. Voxel Monster ---
     const monsterGroup = new THREE.Group();
     scene.add(monsterGroup);
 
+    // Scale down initially if summoning
+    if (isSummonMode) {
+      monsterGroup.scale.set(0.001, 0.001, 0.001);
+    }
+
     const grid = monster.pixelGrid;
-    const voxelSize = 2.6; // Size of cubes
-    const thickness = 3.5; // Depth thickness
+    const voxelSize = 2.6;
+    const thickness = 3.5;
     const boxGeom = new THREE.BoxGeometry(voxelSize, voxelSize, thickness);
 
-    // Center calculations: 12 columns * voxelSize
     const startX = -((12 * voxelSize) / 2) + voxelSize / 2;
-    // Set heights so the monster stands exactly on the stone pedestal (pedestal top is at y=3.0)
     const startY = (12 * voxelSize) - voxelSize / 2; 
 
     const voxels: THREE.Mesh[] = [];
@@ -124,7 +124,6 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         if (color !== "transparent") {
           let voxelColor = color;
           
-          // Greyscale for dead/inactive state
           if (animationState === "dead") {
             if (color === "#000000") voxelColor = "#1c1c1c";
             else if (color === monster.primaryColor) voxelColor = "#666666";
@@ -135,14 +134,14 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
             materialsCache[voxelColor] = new THREE.MeshPhongMaterial({
               color: new THREE.Color(voxelColor),
               shininess: 25,
-              flatShading: true // PS1/PS2 styled flat polygons
+              flatShading: true
             });
           }
 
           const mesh = new THREE.Mesh(boxGeom, materialsCache[voxelColor]);
           mesh.position.set(
             startX + c * voxelSize,
-            startY - r * voxelSize + 3.0, // align on top of 3D stone pedestal (y=3)
+            startY - r * voxelSize + 3.0,
             0
           );
           mesh.castShadow = true;
@@ -154,7 +153,6 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
       }
     }
 
-    // Set camera target to look exactly at the center of the 3D voxel monster
     camera.lookAt(0, 16, 0);
 
     // --- 5. Particles Group ---
@@ -163,17 +161,16 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     const particleGeom = new THREE.BoxGeometry(1.2, 1.2, 1.2);
     const activeParticles: { mesh: THREE.Mesh; velocity: THREE.Vector3; life: number; maxLife: number }[] = [];
 
-    // Training dust clouds (replacing cyber sweat drop)
     const spawnDustParticle = () => {
       const mat = new THREE.MeshBasicMaterial({ 
-        color: 0xc4bda7, // Dust beige
+        color: 0xc4bda7,
         transparent: true,
         opacity: 0.8
       });
       const pMesh = new THREE.Mesh(particleGeom, mat);
       pMesh.position.set(
         (Math.random() - 0.5) * 20,
-        3.0 + Math.random() * 4, // spawn near pedestal top
+        3.0 + Math.random() * 4,
         (Math.random() - 0.5) * 8
       );
       particleGroup.add(pMesh);
@@ -185,10 +182,9 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
       });
     };
 
-    // Sleep bubbles (replacing neon Z)
     const spawnSleepParticle = () => {
       const mat = new THREE.MeshBasicMaterial({ 
-        color: 0xffffff, // Gentle white bubbles
+        color: 0xffffff,
         transparent: true,
         opacity: 0.6
       });
@@ -215,10 +211,9 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
       frameId = requestAnimationFrame(animate);
       time += 1;
 
-      // Slowly rotate stone pedestal for classic showcase feel
       pedestal.rotation.y = time * 0.0018;
 
-      // Update active particles
+      // Update particles
       for (let i = activeParticles.length - 1; i >= 0; i--) {
         const p = activeParticles[i];
         p.mesh.position.add(p.velocity);
@@ -238,8 +233,29 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
       }
 
       // States based animations
-      if (animationState === "idle") {
-        // Slow float and breathing
+      if (isSummonMode) {
+        // Summon progress interpolation (240 frames = 4 seconds)
+        const t = Math.min(1, time / 240);
+        
+        // 1. Lerp camera from sky-far to face-zoom
+        camera.position.y = 70 - (70 - 16) * t;
+        camera.position.z = 160 - (160 - 68) * t;
+        camera.lookAt(0, 16, 0);
+
+        // 2. Scale monster from 0.001 to 1 (Pedestal size is untouched)
+        const currentScale = 0.001 + (1.0 - 0.001) * t;
+        monsterGroup.scale.set(currentScale, currentScale, currentScale);
+        pedestal.scale.set(1, 1, 1); // Keep pedestal size constant
+
+        // 3. Brightness fade-in (Boost lighting as monster materializes)
+        dirLight.intensity = 0.5 + (2.8 - 0.5) * t;
+        ambientLight.intensity = 0.3 + (0.95 - 0.3) * t;
+
+        // Slow rotate
+        monsterGroup.position.y = Math.sin(time * 0.02) * 0.6;
+        monsterGroup.rotation.y = time * 0.015;
+      }
+      else if (animationState === "idle") {
         monsterGroup.position.y = Math.sin(time * 0.035) * 1.0;
         monsterGroup.rotation.y = Math.sin(time * 0.012) * 0.18;
         monsterGroup.position.x = 0;
@@ -252,7 +268,6 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         });
       }
       else if (animationState === "work") {
-        // Shaking & spinning training action
         monsterGroup.position.x = (Math.random() - 0.5) * 1.0;
         monsterGroup.position.y = (Math.random() - 0.5) * 1.0 + 0.5;
         monsterGroup.rotation.y = time * 0.11; 
@@ -262,7 +277,6 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         }
       }
       else if (animationState === "sleep") {
-        // Gentle breathing scale
         const breathe = Math.sin(time * 0.018);
         monsterGroup.position.y = breathe * 0.4;
         monsterGroup.scale.set(1.0, 1.0 + breathe * 0.02, 1.0);
@@ -273,13 +287,12 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         }
       }
       else if (animationState === "dead") {
-        // Exploding collapsing deconstruction animation (voxels drop to the grass)
         voxels.forEach((v, idx) => {
           const speed = 0.4 + (idx % 6) * 0.08;
           const dirX = Math.sin(idx * 8.2) * 0.35;
           const dirZ = Math.cos(idx * 3.6) * 0.35;
           
-          if (v.position.y > 0) { // stop at grass level (y=0)
+          if (v.position.y > 0) {
             v.position.y -= speed;
             v.position.x += dirX;
             v.position.z += dirZ;
@@ -288,7 +301,6 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
           }
         });
         
-        // Sun dims slightly
         dirLight.intensity = Math.max(0.4, dirLight.intensity - 0.01);
       }
 
@@ -297,7 +309,6 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
 
     animate();
 
-    // --- 7. Resource Dispositions ---
     return () => {
       cancelAnimationFrame(frameId);
       window.removeEventListener("resize", handleResize);
@@ -318,7 +329,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         (p.mesh.material as THREE.Material).dispose();
       });
     };
-  }, [monster, animationState, size]);
+  }, [monster, animationState, size, isSummonMode]);
 
   return (
     <div className="w-full h-full relative overflow-hidden flex items-center justify-center">

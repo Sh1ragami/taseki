@@ -30,6 +30,7 @@ export interface Monster {
   fatigue: number; // 0 - 100
   stress: number; // 0 - 100
   loyalty: number; // 0 - 100
+  weight: number; // weight adjustment status
   
   // Pixel Art grid (12x12)
   pixelGrid: string[][]; 
@@ -311,12 +312,21 @@ export function generateMonster(repo: {
 
   const monsterDescription = repo.description || `リポジトリ ${repoName} から生まれたモンスター。言語は ${lang}。`;
 
+  const totalStats = baseStats.lif + baseStats.pow + baseStats.int + baseStats.acc + baseStats.def + baseStats.spd;
+  let grade: "E" | "D" | "C" | "B" | "A" | "S" = "E";
+  if (totalStats >= 1800) grade = "S";
+  else if (totalStats >= 1400) grade = "A";
+  else if (totalStats >= 1100) grade = "B";
+  else if (totalStats >= 800) grade = "C";
+  else if (totalStats >= 500) grade = "D";
+
   return {
     name: repoName.toUpperCase().slice(0, 10), // Limit name length like NES
     repoOwner,
     repoName,
     language: lang,
     species: specs.species,
+    grade,
     description: monsterDescription,
     stats: baseStats,
     maxStats,
@@ -326,6 +336,7 @@ export function generateMonster(repo: {
     fatigue: 0,
     stress: 0,
     loyalty: 30, // Starts at 30 loyalty
+    weight: 0,
     pixelGrid,
     primaryColor: specs.primaryColor,
     secondaryColor: specs.secondaryColor,

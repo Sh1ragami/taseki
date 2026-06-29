@@ -198,14 +198,52 @@ class AudioSynth {
     this.isBgmPlaying = false;
   }
 
-  public toggleBgm() {
-    if (this.isBgmPlaying) {
-      this.stopBgm();
-      return false;
-    } else {
-      this.startBgm();
-      return true;
+  public playSleep() {
+    this.playTone(165, 0.4, "sine", 0.12, 220);
+    setTimeout(() => {
+      this.playTone(220, 0.5, "sine", 0.10, 165);
+    }, 450);
+  }
+
+  private summonBgmInterval: any = null;
+  private isSummonBgmPlaying = false;
+
+  public startSummonBgm() {
+    this.init();
+    if (!this.ctx || this.isSummonBgmPlaying) return;
+    this.isSummonBgmPlaying = true;
+    
+    // Stop normal BGM first
+    this.stopBgm();
+
+    // Mysterious synth arpeggio loop: Dm - Am - Bb - C
+    const melody = [
+      293.66, 349.23, 440.00, 587.33,
+      440.00, 349.23, 220.00, 261.63,
+      329.63, 440.00, 329.63, 261.63,
+      233.08, 293.66, 349.23, 466.16,
+      261.63, 329.63, 392.00, 523.25
+    ];
+
+    let noteIndex = 0;
+    this.summonBgmInterval = setInterval(() => {
+      if (!this.enabled || !this.ctx) return;
+      if (this.ctx.state === "suspended") return;
+
+      const freq = melody[noteIndex];
+      this.playTone(freq, 0.15, "triangle", 0.045);
+      
+      // Fast tempo pulse
+      noteIndex = (noteIndex + 1) % melody.length;
+    }, 110);
+  }
+
+  public stopSummonBgm() {
+    if (this.summonBgmInterval) {
+      clearInterval(this.summonBgmInterval);
+      this.summonBgmInterval = null;
     }
+    this.isSummonBgmPlaying = false;
   }
 }
 
