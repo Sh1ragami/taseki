@@ -1,32 +1,75 @@
-# 4班 チーム開発プロジェクト
+# React + TypeScript + Vite
 
-### アプリ名 Nouveau Pig
-### [４班　Jiraページ](https://26sd04.atlassian.net/jira/software/projects/SD04/summary)
+This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
-### メンバー構成
+Currently, two official plugins are available:
 
-| 氏名 | 役割 | 担当 | アカウント |
-| :--- | :--- | :--- | :--- |
-| 東　流生 | リーダー | アプリ | [@ruihigashi](https://github.com/ruihigashi) |
-| 内野　愛美 | サブリーダー | アプリ | [@uchinomanami](https://github.com/uchinomanami) |
-| 桝崎　達也 | メンバー | アプリ | [@username](https://github.com/...) |
-| 早川　政輝 | メンバー | アプリ | [@username](https://github.com/...) |
-| 白神︀　晴陽 | メンバー | ロボット | [@Sh1ragami](https://github.com/sh1ragami) |
-| 黒木　耀太 | メンバー | ロボット | [@username](https://github.com/...) |
-| 関　美優 | メンバー | ロボット | [@miyuseki](https://github.com/miyuseki) |
+- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
+- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
 
+## React Compiler
 
-## プロジェクト構成
+The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
 
-### 1. [nouveau_pig/](./nouveau_pig/) (ロボット本体)
-ロボット本体を制御するためのハードウェア
+## Expanding the ESLint configuration
 
-### 2. [nouveau_pig_app/](./nouveau_pig_app/) (ネイティブアプリ)
-Flutterアプリ本体
+If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
 
-flutter run で起動
+```js
+export default defineConfig([
+  globalIgnores(['dist']),
+  {
+    files: ['**/*.{ts,tsx}'],
+    extends: [
+      // Other configs...
 
-### 3. [nouveau_pig_back/](./nouveau_pig_back/) (アプリバックエンド)
-Flutterアプリとロボット本体を仲介するバックエンドサーバ
+      // Remove tseslint.configs.recommended and replace with this
+      tseslint.configs.recommendedTypeChecked,
+      // Alternatively, use this for stricter rules
+      tseslint.configs.strictTypeChecked,
+      // Optionally, add this for stylistic rules
+      tseslint.configs.stylisticTypeChecked,
 
-python main.py で起動
+      // Other configs...
+    ],
+    languageOptions: {
+      parserOptions: {
+        project: ['./tsconfig.node.json', './tsconfig.app.json'],
+        tsconfigRootDir: import.meta.dirname,
+      },
+      // other options...
+    },
+  },
+])
+
+```
+
+You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+
+```js
+// eslint.config.js
+import reactX from 'eslint-plugin-react-x'
+import reactDom from 'eslint-plugin-react-dom'
+
+export default defineConfig([
+  globalIgnores(['dist']),
+  {
+    files: ['**/*.{ts,tsx}'],
+    extends: [
+      // Other configs...
+      // Enable lint rules for React
+      reactX.configs['recommended-typescript'],
+      // Enable lint rules for React DOM
+      reactDom.configs.recommended,
+    ],
+    languageOptions: {
+      parserOptions: {
+        project: ['./tsconfig.node.json', './tsconfig.app.json'],
+        tsconfigRootDir: import.meta.dirname,
+      },
+      // other options...
+    },
+  },
+])
+
+```

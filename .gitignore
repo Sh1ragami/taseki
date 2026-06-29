@@ -1,80 +1,24 @@
-# OS files
-.DS_Store
-Thumbs.db
-*.swp
-*~
-.nfs*
-
-# IDEs
-.idea/
-.vscode/
-*.iml
-*.ipr
-*.iws
-.settings/
-.project
-.classpath
-
-# Build artifacts (General)
-build/
-bin/
-obj/
-out/
-dist/
-/android/app/debug/
-/android/app/profile/
-/android/app/release/
-
-# Flutter / Dart
-.dart_tool/
-.flutter-plugins
-.flutter-plugins-dependencies
-.pub-cache/
-.pub/
-doc/api/
-ios/Flutter/.last_build_id
-/coverage/
-app.*.symbols
-app.*.map.json
-
-# Secrets and sensitive files
-.env
-.env.*
-!.env.example
-*.secret
-*.pem
-*.key
-*.cert
-*.jks
-*.p12
-*.keystore
-secrets.json
-credentials.json
-google-services.json
-GoogleService-Info.plist
-
-# Node.js
-node_modules/
+# Logs
+logs
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
 
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-venv/
-.venv/
-env/
-.env/
+node_modules
+dist
+dist-ssr
+*.local
 
-# Miscellaneous
-*.class
-*.log
-.atom/
-.build/
-.buildlog/
-.history
-.svn/
-.swiftpm/
-migrate_working_dir/
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
