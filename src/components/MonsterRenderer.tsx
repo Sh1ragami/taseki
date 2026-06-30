@@ -8,6 +8,7 @@ interface MonsterRendererProps {
   size?: number; // Visual size in pixels
   isSummonMode?: boolean;
   offsetX?: number; // X offset in 3D space
+  isRanchTop?: boolean; // Only allow tap-to-move in ranch top screen
 }
 
 export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
@@ -16,6 +17,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
   size,
   isSummonMode,
   offsetX,
+  isRanchTop,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -219,9 +221,85 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
 
     const monsterPos = new THREE.Vector3(0, 0, 0);
     const targetPos = new THREE.Vector3(0, 0, 0);
-    let walkState: "idle" | "walk" = "idle";
+    let walkState: "idle" | "walk" | "joy" = "idle";
     let stateTimer = 30; // Wait 0.5s before initial walking
     let walkAnimTime = 0;
+    let joyTimer = 0;
+
+    const activeEffects: { mesh: THREE.Mesh; life: number; maxLife: number }[] = [];
+
+    const createTapEffect = (x: number, z: number) => {
+      // Create expanding ring
+      const geom = new THREE.RingGeometry(0.5, 3.5, 16);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xdfb73c,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false
+      });
+      const ring = new THREE.Mesh(geom, mat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(x, 0.3, z);
+      scene.add(ring);
+
+      activeEffects.push({
+        mesh: ring,
+        life: 0,
+        maxLife: 25
+      });
+
+      // Scatter particles
+      for (let i = 0; i < 6; i++) {
+        const pMat = new THREE.MeshBasicMaterial({
+          color: 0xdfb73c,
+          transparent: true,
+          opacity: 0.8
+        });
+        const pGeom = new THREE.BoxGeometry(0.8, 0.8, 0.8);
+        const p = new THREE.Mesh(pGeom, pMat);
+        p.position.set(x + (Math.random() - 0.5) * 2, 0.5, z + (Math.random() - 0.5) * 2);
+        scene.add(p);
+
+        activeParticles.push({
+          mesh: p,
+          velocity: new THREE.Vector3((Math.random() - 0.5) * 0.25, 0.4 + Math.random() * 0.35, (Math.random() - 0.5) * 0.25),
+          life: 0,
+          maxLife: 20 + Math.random() * 10
+        });
+      }
+    };
+
+    // Click handler for tap movement
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (!isRanchTop || animationState !== "idle" || size) return;
+      
+      const rect = container.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+
+      mouse.x = (x / rect.width) * 2 - 1;
+      mouse.y = -(y / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(mouse, camera);
+      const intersects = raycaster.intersectObject(ground);
+
+      if (intersects.length > 0) {
+        const point = intersects[0].point;
+        const targetX = Math.max(-55, Math.min(55, point.x));
+        const targetZ = Math.max(-55, Math.min(55, point.z));
+
+        targetPos.set(targetX, 0, targetZ);
+        walkState = "walk";
+        stateTimer = 400; // Limit walk duration to prevent getting stuck
+        createTapEffect(targetX, targetZ);
+      }
+    };
+
+    container.addEventListener("pointerdown", onPointerDown);
 
     const animate = () => {
       frameId = requestAnimationFrame(animate);
@@ -281,6 +359,21 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         monsterGroup.rotation.y = time * 0.015;
       }
       else if (animationState === "idle") {
+        // Update tap effects inside loop
+        for (let i = activeEffects.length - 1; i >= 0; i--) {
+          const eff = activeEffects[i];
+          eff.life++;
+          const progress = eff.life / eff.maxLife;
+          eff.mesh.scale.setScalar(1.0 + progress * 2.2);
+          (eff.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1.0 - progress);
+          if (eff.life >= eff.maxLife) {
+            scene.remove(eff.mesh);
+            eff.mesh.geometry.dispose();
+            (eff.mesh.material as THREE.Material).dispose();
+            activeEffects.splice(i, 1);
+          }
+        }
+
         // Safe check and reset if from other states
         stateTimer--;
         if (stateTimer <= 0) {
@@ -316,6 +409,18 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
             monsterGroup.position.y = 1.0 + Math.abs(Math.sin(walkAnimTime * 0.16)) * 1.6;
             monsterGroup.rotation.z = Math.sin(walkAnimTime * 0.16) * 0.07;
           } else {
+            // Jump for joy on reaching destination!
+            walkState = "joy";
+            joyTimer = 45; // 0.75 seconds of jumping
+          }
+        } else if (walkState === "joy") {
+          joyTimer--;
+          // Bouncing jump animations
+          monsterGroup.position.y = 1.0 + Math.abs(Math.sin(joyTimer * 0.25)) * 3.5;
+          monsterGroup.rotation.z = Math.sin(joyTimer * 0.35) * 0.09;
+          monsterGroup.rotation.y += 0.06; // do a slight spin
+
+          if (joyTimer <= 0) {
             walkState = "idle";
             stateTimer = 80 + Math.floor(Math.random() * 120);
           }
@@ -382,6 +487,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
       cancelAnimationFrame(frameId);
       window.removeEventListener("resize", handleResize);
       if (resizeTimeout) window.clearTimeout(resizeTimeout);
+      container.removeEventListener("pointerdown", onPointerDown);
       container.removeChild(renderer.domElement);
       renderer.dispose();
       
@@ -397,8 +503,13 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         p.mesh.geometry.dispose();
         (p.mesh.material as THREE.Material).dispose();
       });
+
+      activeEffects.forEach(eff => {
+        eff.mesh.geometry.dispose();
+        (eff.mesh.material as THREE.Material).dispose();
+      });
     };
-  }, [monster, animationState, size, isSummonMode]);
+  }, [monster, animationState, size, isSummonMode, isRanchTop]);
 
   return (
     <div className="w-full h-full relative overflow-hidden flex items-center justify-center">
