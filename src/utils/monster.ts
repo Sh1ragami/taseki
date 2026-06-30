@@ -30,7 +30,7 @@ export interface Monster {
   fatigue: number; // 0 - 100
   stress: number; // 0 - 100
   loyalty: number; // 0 - 100
-  weight: number; // weight adjustment status
+  weight: number; // training style status (-50 to 50, previously weight)
   
   // Pixel Art grid (12x12)
   pixelGrid: string[][]; 
@@ -44,6 +44,7 @@ export interface Monster {
   forks: number;
   size: number;
   grade: "E" | "D" | "C" | "B" | "A" | "S";
+  popularity: number;
 }
 
 // Seed hash function
@@ -320,6 +321,14 @@ export function generateMonster(repo: {
   else if (totalStats >= 800) grade = "C";
   else if (totalStats >= 500) grade = "D";
 
+  let basePop = 10;
+  if (grade === "S") basePop = 60;
+  else if (grade === "A") basePop = 50;
+  else if (grade === "B") basePop = 40;
+  else if (grade === "C") basePop = 30;
+  else if (grade === "D") basePop = 20;
+  const popularity = Math.min(100, basePop + Math.floor(rng.next() * 15));
+
   return {
     name: repoName.toUpperCase().slice(0, 10), // Limit name length like NES
     repoOwner,
@@ -336,6 +345,7 @@ export function generateMonster(repo: {
     fatigue: 0,
     stress: 0,
     loyalty: 30, // Starts at 30 loyalty
+    popularity,
     weight: 0,
     pixelGrid,
     primaryColor: specs.primaryColor,
