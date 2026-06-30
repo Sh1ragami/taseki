@@ -53,8 +53,17 @@ export default function App() {
   const changeRanchSubScreen = (nextSub: "TRAIN" | "SHRINE" | "COLLECTION" | "ITEM" | "STATUS" | "TOWN" | null) => {
     setIsTransitioning(true);
     setTimeout(() => {
+      if (nextSub === null) {
+        if (ranchSubScreen === "TRAIN") {
+          setRanchMenuTab("SCHEDULE");
+        } else {
+          setRanchMenuTab("MAIN");
+        }
+      }
       setRanchSubScreen(nextSub);
-      setTrainMenu("MAIN");
+      if (nextSub !== "TRAIN") {
+        setTrainMenu("MAIN");
+      }
       if (nextSub === "SHRINE") {
         setShrineTab("MENU");
       }
@@ -92,6 +101,7 @@ export default function App() {
   // Ranch sub-screen transitions (Defaulting to null to stay clean at start)
   const [ranchSubScreen, setRanchSubScreen] = useState<"TRAIN" | "SHRINE" | "COLLECTION" | "ITEM" | "STATUS" | "TOWN" | null>(null);
   const [trainMenu, setTrainMenu] = useState<"MAIN" | "WORK" | "TRAIN_SELECT">("MAIN");
+  const [ranchMenuTab, setRanchMenuTab] = useState<"MAIN" | "SCHEDULE">("MAIN");
   
   // Shrine tabs within the shrine subscreen
   const [shrineTab, setShrineTab] = useState<"MENU" | "RECONSTRUCT" | "MANAGE" | "SUMMON_SELECT">("MENU");
@@ -458,6 +468,7 @@ export default function App() {
     setCurrentWeek(nextWeek);
     setCurrentMonth(nextMonth);
     setCurrentYear(nextYear);
+    setRanchMenuTab("MAIN");
 
     updatedMonster.age += 1;
 
@@ -954,10 +965,14 @@ export default function App() {
       <div 
         className="absolute inset-0 bg-cover bg-center bg-no-repeat transition-all duration-500 z-0"
         style={{ 
-          backgroundImage: `url(${(ranchSubScreen === "TRAIN" && (trainMenu === "TRAIN_SELECT" || actionMessage)) ? "/grow.jpeg" : (ranchSubScreen === "TOWN" ? "/map.jpg" : (ranchSubScreen === "SHRINE" ? "/spawn.jpg" : "/background.jpg"))})`,
-          filter: (!(ranchSubScreen === "TRAIN" && (trainMenu === "TRAIN_SELECT" || actionMessage)) && ranchSubScreen !== "TOWN" && ranchSubScreen !== "SHRINE")
-            ? "saturate(0.4) brightness(0.65) contrast(0.9)"
-            : "none"
+          backgroundImage: `url(${
+            ranchSubScreen === "TRAIN"
+              ? (trainMenu === "WORK" ? "/work.jpg" : "/grow.jpeg")
+              : (ranchSubScreen === "TOWN" ? "/map.jpg" : (ranchSubScreen === "SHRINE" ? "/spawn.jpg" : "/background.jpg"))
+          })`,
+          filter: (ranchSubScreen === "TOWN" || ranchSubScreen === "SHRINE" || (ranchSubScreen === "TRAIN" && trainMenu === "TRAIN_SELECT"))
+            ? "none"
+            : "saturate(0.55) brightness(0.68) sepia(0.25) contrast(0.95)"
         }}
       />
       {/* Main Game Screen */}
@@ -1113,9 +1128,13 @@ export default function App() {
             )}
 
             {(summonStep === "SPAWNING" || summonStep === "ANNOUNCE_MONSTER" || summonStep === "NAMING_PROMPT") && (
-              <div className="absolute inset-0 z-10 w-full h-full flex flex-col items-center justify-center animate-[fadeIn_1s_ease-out_forwards]">
+              <div 
+                key="summon-stage-wrapper"
+                className="absolute inset-0 z-10 w-full h-full flex flex-col items-center justify-center animate-[fadeIn_1s_ease-out_forwards]"
+              >
                 <div className="w-full h-full absolute inset-0">
                   <MonsterRenderer 
+                    key="summon-stage-renderer"
                     monster={tempSummonedMonster} 
                     animationState="idle" 
                     isSummonMode={true}
@@ -1203,13 +1222,14 @@ export default function App() {
             
             {/* 5A. FULLSCREEN 3D WEBGL STAGE (Z-0) */}
             {monster && ranchSubScreen !== "SHRINE" && ranchSubScreen !== "TOWN" && (
-              <div className={`absolute inset-0 z-0 select-none pointer-events-none transition-all duration-300 ${
+              <div className={`absolute inset-0 z-0 select-none pointer-events-auto transition-all duration-300 ${
                 isActionActive ? "blur-md opacity-40 scale-95" : ""
               }`}>
                 <MonsterRenderer 
                   monster={monster} 
                   animationState={ranchSubScreen === "TRAIN" ? trainingState : (actionMessage ? "work" : "idle")} 
                   offsetX={ranchSubScreen === "STATUS" ? 32 : 0}
+                  isRanchTop={ranchSubScreen === null}
                 />
               </div>
             )}
@@ -1217,14 +1237,9 @@ export default function App() {
             {/* --- TOP FLOATING YEAR/WEEK DISPLAY (Retro Style) --- */}
             {monster && ranchSubScreen !== "STATUS" && ranchSubScreen !== "TOWN" && (
               <div className="absolute top-6 left-8 z-20 pointer-events-auto animate-[fadeIn_0.5s_ease-out_forwards]">
-                <div className="bg-[#1f1e1d]/90 border-2 border-gray-400 p-3 select-none shadow-2xl font-mono text-white w-44">
-                  <div className="border border-white/20 p-2 text-center bg-black/40">
-                    <div className="text-xl md:text-2xl font-extrabold tracking-widest mb-1">
-                      {currentYear}年
-                    </div>
-                    <div className="text-sm md:text-base font-extrabold tracking-wider">
-                      {currentMonth}月 {currentWeek}週
-                    </div>
+                <div className="bg-[#1f1e1d]/90 border-2 border-gray-400 p-3 select-none shadow-2xl font-mono text-white min-w-[200px]">
+                  <div className="border border-white/20 p-2 text-center bg-black/40 text-sm md:text-base font-extrabold tracking-widest">
+                    {currentYear}年 {currentMonth}月 {currentWeek}週
                   </div>
                 </div>
               </div>
@@ -1234,64 +1249,81 @@ export default function App() {
             {monster && ranchSubScreen === null && !isActionActive && (
               <div className="absolute top-6 right-8 z-30 pointer-events-auto flex flex-col w-44 font-mono select-none shadow-2xl border-2 border-gray-400 bg-[#1f1e1d]/90">
                 <div className="border border-white/20 p-1 flex flex-col space-y-1 bg-black/40">
-                  {[
-                    { text: "日程", action: () => { playSelect(); changeRanchSubScreen("TRAIN"); } },
-                    { text: "ショップ", action: () => {}, disabled: true },
-                    { text: "データ", action: () => { playSelect(); changeRanchSubScreen("STATUS"); } },
-                    { text: "セーブ", action: () => { playConfirm(); saveGame(monster); setActionMessage("データをセーブしました。"); setTimeout(() => setActionMessage(""), 1500); } },
-                    { text: "設定", action: () => { playConfirm(); setIsMenuOpen(true); } },
-                    { text: "街へ行く", action: () => { playSelect(); changeRanchSubScreen("TOWN"); } },
-                  ].map((item, idx) => (
-                    <button
-                      key={idx}
-                      onClick={item.action}
-                      disabled={item.disabled}
-                      className={`w-full text-center py-2 font-extrabold text-sm tracking-widest transition-colors ${
-                        item.disabled 
-                          ? "text-gray-500 bg-black/40 cursor-not-allowed" 
-                          : "text-white hover:bg-[#1a237e] bg-black/30 hover:text-white cursor-pointer"
-                      }`}
-                    >
-                      {item.text}
-                    </button>
-                  ))}
+                  
+                  {/* MAIN MENU TAB */}
+                  {ranchMenuTab === "MAIN" && (
+                    <>
+                      {[
+                        { text: "日程", action: () => { playSelect(); setRanchMenuTab("SCHEDULE"); } },
+                        { text: "ショップ", action: () => {}, disabled: true },
+                        { text: "データ", action: () => { playSelect(); changeRanchSubScreen("STATUS"); } },
+                        { text: "セーブ", action: () => { playConfirm(); saveGame(monster); setActionMessage("データをセーブしました。"); setTimeout(() => setActionMessage(""), 1500); } },
+                        { text: "設定", action: () => { playConfirm(); setIsMenuOpen(true); } },
+                        { text: "街へ行く", action: () => { playSelect(); changeRanchSubScreen("TOWN"); } },
+                      ].map((item, idx) => (
+                        <button
+                          key={idx}
+                          onClick={item.action}
+                          disabled={item.disabled}
+                          className={`w-full text-center py-2 font-extrabold text-sm tracking-widest transition-colors ${
+                            item.disabled 
+                              ? "text-gray-500 bg-black/40 cursor-not-allowed" 
+                              : "text-white hover:bg-[#1a237e] bg-black/30 hover:text-white cursor-pointer"
+                          }`}
+                        >
+                          {item.text}
+                        </button>
+                      ))}
+                    </>
+                  )}
+
+                  {/* SCHEDULE SUB-MENU TAB */}
+                  {ranchMenuTab === "SCHEDULE" && (
+                    <>
+                      {[
+                        { text: "お仕事", action: () => { playSelect(); changeRanchSubScreen("TRAIN"); setTrainMenu("WORK"); } },
+                        { text: "修行する", action: () => { playSelect(); changeRanchSubScreen("TRAIN"); setTrainMenu("TRAIN_SELECT"); } },
+                        { text: "公式大会", action: () => {}, disabled: true },
+                        { text: "休養する", action: () => { handleRest(); } },
+                        { text: "戻る", action: () => { playCancel(); setRanchMenuTab("MAIN"); } },
+                      ].map((item, idx) => (
+                        <button
+                          key={idx}
+                          onClick={item.action}
+                          disabled={item.disabled}
+                          className={`w-full text-center py-2 font-extrabold text-sm tracking-widest transition-colors ${
+                            item.disabled 
+                              ? "text-gray-500 bg-black/40 cursor-not-allowed" 
+                              : item.text === "戻る"
+                                ? "text-red-400 hover:bg-red-950/20 bg-black/30 cursor-pointer animate-[pulse_3s_infinite]"
+                                : "text-white hover:bg-[#1a237e] bg-black/30 hover:text-white cursor-pointer"
+                          }`}
+                        >
+                          {item.text}
+                        </button>
+                      ))}
+                    </>
+                  )}
+
                 </div>
               </div>
             )}
 
-            {/* --- LEFT SLIM SIDEBAR (Symmetrical placeholder for active sub-screens) --- */}
+            {/* --- FLOATING RETURN BUTTON (Visible during active sub-screens, no sidebar pillar) --- */}
             {ranchSubScreen !== null && (
-              <div 
-                className="w-20 border-r border-[#52453a]/40 flex flex-col justify-between py-6 items-center z-30 shadow-2xl absolute left-0 top-0 bottom-0 bg-no-repeat"
-                style={{ backgroundImage: "url('/side.jpg')", backgroundSize: "100% 100%" }}
-              >
-                {/* Empty placeholder */}
-                <div className="h-24"></div>
-                <div className="flex-1"></div>
-              </div>
-            )}
-
-            {/* --- RIGHT SLIM SIDEBAR (Only visible during active sub-screens for 'Back' button) --- */}
-            {ranchSubScreen !== null && (
-              <div 
-                className="w-20 border-l border-[#52453a]/40 flex flex-col justify-end py-6 items-center z-30 shadow-2xl absolute right-0 top-0 bottom-0 bg-no-repeat"
-                style={{ backgroundImage: "url('/side.jpg')", backgroundSize: "100% 100%" }}
-              >
-                {/* Bottom: Unified Return Button inside right sidebar */}
-                <div className="pointer-events-auto h-20 flex items-center justify-center">
-                  <button
-                    onClick={() => { playCancel(); changeRanchSubScreen(null); }}
-                    disabled={isActionActive}
-                    className={`w-[60px] h-[60px] flex flex-col items-center justify-center rounded-xl border shadow-lg text-white hover:text-red-100 cursor-pointer bg-cover bg-center font-extrabold text-[11px] active:scale-90 ${
-                      isActionActive ? "opacity-35 cursor-not-allowed border-gray-800" : "border-red-600 hover:border-red-400"
-                    }`}
-                    style={!isActionActive ? { backgroundImage: "url('/button_texture.jpg')" } : {}}
-                    title="戻る"
-                  >
-                    <span className="text-xl leading-none font-black text-red-400 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">◀</span>
-                    <span className="text-[11px] mt-0.5 text-white font-extrabold drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">戻る</span>
-                  </button>
-                </div>
+              <div className="absolute right-8 bottom-6 z-30 pointer-events-auto animate-[fadeIn_0.3s_ease-out_forwards]">
+                <button
+                  onClick={() => { playCancel(); changeRanchSubScreen(null); }}
+                  disabled={isActionActive}
+                  className={`w-16 h-16 flex flex-col items-center justify-center rounded-2xl border border-[#52453a] hover:border-[#dfb73c] shadow-2xl text-white hover:text-red-100 cursor-pointer bg-cover bg-center font-extrabold text-[11px] transition-all active:scale-90 ${
+                    isActionActive ? "opacity-35 cursor-not-allowed border-gray-800" : "hover:shadow-[0_0_15px_rgba(223,183,60,0.4)]"
+                  }`}
+                  style={!isActionActive ? { backgroundImage: "url('/button_texture.jpg')", backgroundSize: "100% 100%" } : {}}
+                  title="戻る"
+                >
+                  <span className="text-xl leading-none font-black text-red-400 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">◀</span>
+                  <span className="text-[10px] mt-0.5 text-white font-extrabold tracking-widest drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">戻る</span>
+                </button>
               </div>
             )}
 
@@ -1420,7 +1452,7 @@ export default function App() {
 
             {/* Slack off overlay */}
             {slackOffEvent && (
-              <div className="absolute inset-0 bg-black/75 z-40 flex items-center justify-center p-4">
+              <div className="absolute inset-0 bg-black/75 z-[150] flex items-center justify-center p-4">
                 <div className="w-full max-w-sm bg-[#2b241e]/95 border border-[#8e3c3c] rounded-2xl p-6 text-center shadow-2xl pointer-events-auto">
                   <div className="text-red-500 text-sm font-mono font-bold mb-3 uppercase tracking-widest">
                     🚨 警告: 育成サボり発生
@@ -2397,14 +2429,14 @@ export default function App() {
                 <span className="text-red-400">▶</span>
               </button>
             )}
-          </div>
 
-          <button
-            onClick={() => { playCancel(); setIsMenuOpen(false); }}
-            className="mt-6 w-full py-2.5 bg-[#dfb73c] text-[#1d1611] font-bold text-xs rounded-lg cursor-pointer hover:bg-[#e5c158] transition-colors"
-          >
-            メニューを閉じる
-          </button>
+            <button
+              onClick={() => { playCancel(); setIsMenuOpen(false); }}
+              className="mt-6 w-full py-2.5 bg-[#dfb73c] text-[#1d1611] font-bold text-xs rounded-lg cursor-pointer hover:bg-[#e5c158] transition-colors"
+            >
+              メニューを閉じる
+            </button>
+          </div>
         </div>
       )}
 

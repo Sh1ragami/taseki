@@ -248,6 +248,7 @@ export function generateMonster(repo: {
   created_at: string;
   updated_at: string;
   description: string | null;
+  commits_count?: number; // Explicit commits count support
 }): Monster {
   const repoName = repo.name;
   const repoOwner = repo.owner?.login || "anonymous";
@@ -258,28 +259,46 @@ export function generateMonster(repo: {
   const lang = repo.language || "Unknown";
   const specs = LANGUAGE_MAP[lang] || DEFAULT_SPECS;
 
-  // Stats calculation (deterministic based on stars, forks, size, etc.)
+  // Stats calculation
   const stars = repo.stargazers_count || 0;
   const forks = repo.forks_count || 0;
   const size = repo.size || 0;
   const issues = repo.open_issues_count || 0;
 
-  // logarithmic scaling so huge repos don't break the game, but feel strong
-  const logSize = Math.log10(size + 1); // 0 to ~7
-  const logForks = Math.log10(forks + 1); // 0 to ~5
-  const logStars = Math.log10(stars + 1); // 0 to ~6
+  // Calculate commits_count if undefined (deterministic based on size & forks)
+  const commits = repo.commits_count !== undefined 
+    ? repo.commits_count 
+    : Math.max(12, Math.floor((hashCode(repoName) % 800) + (size / 100) + forks * 3));
 
-  // Base Stats (min 80, max ~250 starting)
-  const lif = Math.min(250, Math.max(80, Math.floor(100 + logSize * 25)));
-  const pow = Math.min(250, Math.max(80, Math.floor(90 + logForks * 32)));
-  const int = Math.min(250, Math.max(80, Math.floor(90 + logStars * 30)));
-  const acc = Math.min(250, Math.max(80, Math.floor(110 + (stars / (stars + issues + 1)) * 50 + logStars * 10)));
-  const def = Math.min(250, Math.max(80, Math.floor(100 + logSize * 15 + logForks * 10)));
-  const spd = Math.min(250, Math.max(80, Math.floor(100 + logForks * 15 + logStars * 8)));
+  // Logarithmic scaling for balanced progression
+  const logSize = Math.log10(size + 1);       // 0 to ~7
+  const logForks = Math.log10(forks + 1);     // 0 to ~5
+  const logStars = Math.log10(stars + 1);     // 0 to ~6
+  const logCommits = Math.log10(commits + 1); // 1 to ~6
+
+  // Stats strongly correlated to Github metrics:
+  // 1. LIF (ライフ) = Size + Commits
+  const lif = Math.min(250, Math.max(80, Math.floor(90 + logSize * 15 + logCommits * 12)));
+
+  // 2. POW (ちから) = Commits + Forks
+  const pow = Math.min(250, Math.max(80, Math.floor(90 + logCommits * 18 + logForks * 10)));
+
+  // 3. INT (かしこさ) = Stars + Language type
+  const int = Math.min(250, Math.max(80, Math.floor(90 + logStars * 24 + (lang !== "Unknown" ? 20 : 0))));
+
+  // 4. ACC (命中) = Star/Issue Bug Ratio (Many bugs/issues reduce accuracy)
+  const bugRatio = issues / (stars + issues + 1);
+  const acc = Math.min(250, Math.max(80, Math.floor(120 + logStars * 10 - bugRatio * 40)));
+
+  // 5. DEF (丈夫さ) = Size + Issues count (having many issues builds defense)
+  const def = Math.min(250, Math.max(80, Math.floor(90 + logSize * 12 + Math.log10(issues + 1) * 12)));
+
+  // 6. SPD (回避) = Forks - Size (huge size slows down, forks increase velocity)
+  const spd = Math.min(250, Math.max(80, Math.floor(100 + logForks * 20 - logSize * 5)));
 
   const baseStats: MonsterStats = { lif, pow, int, acc, def, spd };
 
-  // Growth limits (max 999 as in Monster Rancher)
+  // Growth limits
   const maxStats: MonsterStats = {
     lif: Math.min(999, Math.floor(baseStats.lif * 3.5)),
     pow: Math.min(999, Math.floor(baseStats.pow * 3.5)),
@@ -289,22 +308,22 @@ export function generateMonster(repo: {
     spd: Math.min(999, Math.floor(baseStats.spd * 3.5))
   };
 
-  // Determine Growth Type from repo creation age
-  // If it's a very old repo (created > 5 years ago), it is a Late Bloomer (晩成)
-  // If it's a new repo (created < 1 year ago), it is an Early Peak (早熟)
-  // Otherwise, Normal (普通)
+  // Determine lifespan and type
   const createdDate = new Date(repo.created_at || Date.now());
   const ageInYears = (Date.now() - createdDate.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
   
   let growthType: "EARLY" | "NORMAL" | "LATE" = "NORMAL";
-  let lifespan = rng.nextInt(160, 220); // 160-220 weeks base
+  let lifespan = rng.nextInt(160, 210); // 160-210 weeks base
+
+  // Higher commit frequency prolongs lifespan
+  lifespan += Math.floor(logCommits * 8);
 
   if (ageInYears > 5) {
     growthType = "LATE";
-    lifespan += rng.nextInt(20, 50); // Late bloomers live longer
+    lifespan += rng.nextInt(20, 45); // Late bloomers live longer
   } else if (ageInYears < 1.5) {
     growthType = "EARLY";
-    lifespan -= rng.nextInt(10, 30); // Early peaks die slightly younger
+    lifespan -= rng.nextInt(10, 25);
   }
 
   // Draw eye style and generate grid
@@ -315,19 +334,14 @@ export function generateMonster(repo: {
 
   const totalStats = baseStats.lif + baseStats.pow + baseStats.int + baseStats.acc + baseStats.def + baseStats.spd;
   let grade: "E" | "D" | "C" | "B" | "A" | "S" = "E";
-  if (totalStats >= 1800) grade = "S";
-  else if (totalStats >= 1400) grade = "A";
-  else if (totalStats >= 1100) grade = "B";
-  else if (totalStats >= 800) grade = "C";
+  if (totalStats >= 1100) grade = "S";
+  else if (totalStats >= 950) grade = "A";
+  else if (totalStats >= 800) grade = "B";
+  else if (totalStats >= 650) grade = "C";
   else if (totalStats >= 500) grade = "D";
 
-  let basePop = 10;
-  if (grade === "S") basePop = 60;
-  else if (grade === "A") basePop = 50;
-  else if (grade === "B") basePop = 40;
-  else if (grade === "C") basePop = 30;
-  else if (grade === "D") basePop = 20;
-  const popularity = Math.min(100, basePop + Math.floor(rng.next() * 15));
+  // Popularity directly correlates with Stars count
+  const popularity = Math.min(100, Math.max(10, Math.floor(15 + logStars * 14)));
 
   return {
     name: repoName.toUpperCase().slice(0, 10), // Limit name length like NES
@@ -369,6 +383,7 @@ export function getMockRepositories(): any[] {
       size: 4500000,
       language: "C",
       open_issues_count: 23,
+      commits_count: 1150000,
       created_at: "2011-09-04T23:30:19Z",
       updated_at: new Date().toISOString(),
       description: "Linux kernel source tree. A legendary iron golem of epic stability."
@@ -381,6 +396,7 @@ export function getMockRepositories(): any[] {
       size: 380000,
       language: "JavaScript",
       open_issues_count: 900,
+      commits_count: 16800,
       created_at: "2013-05-24T16:15:54Z",
       updated_at: new Date().toISOString(),
       description: "A declarative, efficient, and flexible JavaScript library for building user interfaces."
@@ -393,6 +409,7 @@ export function getMockRepositories(): any[] {
       size: 6500,
       language: "Assembly",
       open_issues_count: 4,
+      commits_count: 920,
       created_at: "1993-12-10T12:00:00Z",
       updated_at: new Date().toISOString(),
       description: "Classic DOOM engine source code. A mysterious, ancient eyeballs monster."
@@ -405,6 +422,7 @@ export function getMockRepositories(): any[] {
       size: 18000,
       language: "Python",
       open_issues_count: 350,
+      commits_count: 4800,
       created_at: "2018-12-08T08:00:00Z",
       updated_at: new Date().toISOString(),
       description: "FastAPI framework, high performance, easy to learn, fast to code. Summon a green python serpent!"
@@ -417,6 +435,7 @@ export function getMockRepositories(): any[] {
       size: 980000,
       language: "Rust",
       open_issues_count: 8500,
+      commits_count: 110000,
       created_at: "2010-06-16T12:00:00Z",
       updated_at: new Date().toISOString(),
       description: "Empowering everyone to build reliable and efficient software. A rusty mecha wolf!"
@@ -429,6 +448,7 @@ export function getMockRepositories(): any[] {
       size: 25000,
       language: "CSS",
       open_issues_count: 12,
+      commits_count: 3400,
       created_at: "2017-10-15T09:00:00Z",
       updated_at: new Date().toISOString(),
       description: "A utility-first CSS framework for rapid UI development. Summons a prism wing fairy."
@@ -441,6 +461,7 @@ export function getMockRepositories(): any[] {
       size: 12000,
       language: "Assembly",
       open_issues_count: 1,
+      commits_count: 1600,
       created_at: "2015-05-18T10:00:00Z",
       updated_at: new Date().toISOString(),
       description: "Decompilation of Pokémon Red and Blue. Highly accurate, retro assembly monster."
