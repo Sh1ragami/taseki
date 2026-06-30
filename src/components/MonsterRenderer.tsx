@@ -7,6 +7,7 @@ interface MonsterRendererProps {
   animationState: "idle" | "work" | "sleep" | "dead";
   size?: number; // Visual size in pixels
   isSummonMode?: boolean;
+  offsetX?: number; // X offset in 3D space
 }
 
 export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
@@ -14,6 +15,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
   animationState,
   size,
   isSummonMode,
+  offsetX,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -30,12 +32,13 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     const camera = new THREE.PerspectiveCamera(40, width / height, 1, 1000);
     
     // Position camera initially
+    const ox = offsetX || 0;
     if (isSummonMode) {
-      camera.position.set(0, 70, 160); // High and far start position
+      camera.position.set(-ox, 70, 160); // High and far start position
     } else if (size) {
-      camera.position.set(0, 48, 105);
+      camera.position.set(-ox, 48, 105);
     } else {
-      camera.position.set(0, 42, 105);
+      camera.position.set(-ox, 42, 105);
     }
     
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -51,6 +54,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
       const h = container.clientHeight;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      camera.lookAt(-ox, 16, 0);
       renderer.setSize(w, h);
     };
 
@@ -85,17 +89,23 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     ground.receiveShadow = true;
     stageGroup.add(ground);
 
-    const cylinderGeom = new THREE.CylinderGeometry(19, 21, 3, 24);
-    const cylinderMat = new THREE.MeshPhongMaterial({
-      color: 0x767066,
-      shininess: 12,
-      flatShading: true
-    });
-    const pedestal = new THREE.Mesh(cylinderGeom, cylinderMat);
-    pedestal.position.y = 1.5;
-    pedestal.receiveShadow = true;
-    pedestal.castShadow = true;
-    stageGroup.add(pedestal);
+    let pedestal: THREE.Mesh | null = null;
+    let cylinderGeom: THREE.CylinderGeometry | null = null;
+    let cylinderMat: THREE.MeshPhongMaterial | null = null;
+
+    if (isSummonMode) {
+      cylinderGeom = new THREE.CylinderGeometry(19, 21, 3, 24);
+      cylinderMat = new THREE.MeshPhongMaterial({
+        color: 0x767066,
+        shininess: 12,
+        flatShading: true
+      });
+      pedestal = new THREE.Mesh(cylinderGeom, cylinderMat);
+      pedestal.position.y = 1.5;
+      pedestal.receiveShadow = true;
+      pedestal.castShadow = true;
+      stageGroup.add(pedestal);
+    }
 
     // --- 4. Voxel Monster ---
     const monsterGroup = new THREE.Group();
@@ -153,7 +163,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
       }
     }
 
-    camera.lookAt(0, 16, 0);
+    camera.lookAt(-ox, 16, 0);
 
     // --- 5. Particles Group ---
     const particleGroup = new THREE.Group();
@@ -207,11 +217,24 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     let frameId: number;
     let time = 0;
 
+    const monsterPos = new THREE.Vector3(0, 0, 0);
+    const targetPos = new THREE.Vector3(0, 0, 0);
+    let walkState: "idle" | "walk" = "idle";
+    let stateTimer = 30; // Wait 0.5s before initial walking
+    let walkAnimTime = 0;
+
     const animate = () => {
       frameId = requestAnimationFrame(animate);
       time += 1;
 
-      pedestal.rotation.y = time * 0.0018;
+      if (animationState !== "idle") {
+        monsterPos.set(0, 0, 0);
+        walkState = "idle";
+      }
+
+      if (pedestal) {
+        pedestal.rotation.y = time * 0.0018;
+      }
 
       // Update particles
       for (let i = activeParticles.length - 1; i >= 0; i--) {
@@ -240,12 +263,14 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         // 1. Lerp camera from sky-far to face-zoom
         camera.position.y = 70 - (70 - 16) * t;
         camera.position.z = 160 - (160 - 68) * t;
-        camera.lookAt(0, 16, 0);
+        camera.lookAt(-ox, 16, 0);
 
         // 2. Scale monster from 0.001 to 1 (Pedestal size is untouched)
         const currentScale = 0.001 + (1.0 - 0.001) * t;
         monsterGroup.scale.set(currentScale, currentScale, currentScale);
-        pedestal.scale.set(1, 1, 1); // Keep pedestal size constant
+        if (pedestal) {
+          pedestal.scale.set(1, 1, 1); // Keep pedestal size constant
+        }
 
         // 3. Brightness fade-in (Boost lighting as monster materializes)
         dirLight.intensity = 0.5 + (2.8 - 0.5) * t;
@@ -256,11 +281,55 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         monsterGroup.rotation.y = time * 0.015;
       }
       else if (animationState === "idle") {
-        monsterGroup.position.y = Math.sin(time * 0.035) * 1.0;
-        monsterGroup.rotation.y = Math.sin(time * 0.012) * 0.18;
-        monsterGroup.position.x = 0;
+        // Safe check and reset if from other states
+        stateTimer--;
+        if (stateTimer <= 0) {
+          if (walkState === "idle") {
+            walkState = "walk";
+            // Set random destination within radius 35
+            const r = 15 + Math.random() * 20;
+            const a = Math.random() * Math.PI * 2;
+            targetPos.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+            stateTimer = 120 + Math.floor(Math.random() * 180); // walk 2~5s
+          } else {
+            walkState = "idle";
+            stateTimer = 80 + Math.floor(Math.random() * 120); // stand 1.3~3.3s
+          }
+        }
+
+        if (walkState === "walk") {
+          walkAnimTime += 1;
+          const dir = new THREE.Vector3().subVectors(targetPos, monsterPos);
+          const dist = dir.length();
+          if (dist > 0.5) {
+            dir.normalize();
+            const speed = 0.16; // walk speed
+            monsterPos.addScaledVector(dir, speed);
+            
+            // Turn to face movement direction
+            const targetRotation = Math.atan2(dir.x, dir.z);
+            let diff = targetRotation - monsterGroup.rotation.y;
+            diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+            monsterGroup.rotation.y += diff * 0.06;
+
+            // Bounce walking animation
+            monsterGroup.position.y = 1.0 + Math.abs(Math.sin(walkAnimTime * 0.16)) * 1.6;
+            monsterGroup.rotation.z = Math.sin(walkAnimTime * 0.16) * 0.07;
+          } else {
+            walkState = "idle";
+            stateTimer = 80 + Math.floor(Math.random() * 120);
+          }
+        } else {
+          walkAnimTime = 0;
+          monsterGroup.position.y = Math.sin(time * 0.035) * 0.8;
+          monsterGroup.rotation.z = 0;
+          // Slowly face front (0 rads) or maintain stand angle with light breathing oscillation
+          monsterGroup.rotation.y += (Math.sin(time * 0.01) * 0.04 - monsterGroup.rotation.y) * 0.02;
+        }
+
+        monsterGroup.position.x = monsterPos.x;
+        monsterGroup.position.z = monsterPos.z;
         monsterGroup.rotation.x = 0;
-        monsterGroup.rotation.z = 0;
 
         voxels.forEach((v, idx) => {
           v.position.copy(voxelInitialPositions[idx]);
@@ -318,10 +387,10 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
       
       boxGeom.dispose();
       groundGeom.dispose();
-      cylinderGeom.dispose();
+      if (cylinderGeom) cylinderGeom.dispose();
       Object.values(materialsCache).forEach(m => m.dispose());
       groundMat.dispose();
-      cylinderMat.dispose();
+      if (cylinderMat) cylinderMat.dispose();
       particleGeom.dispose();
       
       activeParticles.forEach(p => {
