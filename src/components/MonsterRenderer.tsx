@@ -9,6 +9,12 @@ interface MonsterRendererProps {
   isSummonMode?: boolean;
   offsetX?: number; // X offset in 3D space
   isRanchTop?: boolean; // Only allow tap-to-move in ranch top screen
+  thrownItem?: "COFFEE" | "ENERGY_DRINK" | "PIZZA" | "BANANA" | null;
+  thrownItemTarget?: { x: number; z: number } | null; // Target 3D coordinates on ground
+  thrownItemId?: number; // Unique ID of the throw action to prevent double triggers
+  onItemCatch?: () => void;
+  onItemTimeout?: () => void;
+  onThrowExecute?: (coords: { x: number; z: number }) => void;
 }
 
 export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
@@ -18,8 +24,46 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
   isSummonMode,
   offsetX,
   isRanchTop,
+  thrownItem,
+  thrownItemTarget,
+  thrownItemId,
+  onItemCatch,
+  onItemTimeout,
+  onThrowExecute,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  // Synchronize Props using useRef to prevent WebGL scene rebuilds on function/state updates
+  const monsterRef = useRef(monster);
+  const animationStateRef = useRef(animationState);
+  const thrownItemRef = useRef(thrownItem);
+  const thrownItemTargetRef = useRef(thrownItemTarget);
+  const onItemCatchRef = useRef(onItemCatch);
+  const onItemTimeoutRef = useRef(onItemTimeout);
+  const onThrowExecuteRef = useRef(onThrowExecute);
+
+  useEffect(() => {
+    monsterRef.current = monster;
+    animationStateRef.current = animationState;
+    thrownItemRef.current = thrownItem;
+    thrownItemTargetRef.current = thrownItemTarget;
+    onItemCatchRef.current = onItemCatch;
+    onItemTimeoutRef.current = onItemTimeout;
+    onThrowExecuteRef.current = onThrowExecute;
+  }, [monster, animationState, thrownItem, thrownItemTarget, onItemCatch, onItemTimeout, onThrowExecute]);
+
+  // Throw animation event bridge
+  const triggerThrowRef = useRef<((item: "COFFEE" | "ENERGY_DRINK" | "PIZZA" | "BANANA", target: { x: number; z: number }) => void) | null>(null);
+  const lastThrownItemIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (thrownItem && thrownItemTarget && thrownItemId && thrownItemId !== lastThrownItemIdRef.current) {
+      lastThrownItemIdRef.current = thrownItemId;
+      if (triggerThrowRef.current) {
+        triggerThrowRef.current(thrownItem, thrownItemTarget);
+      }
+    }
+  }, [thrownItem, thrownItemTarget, thrownItemId]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -219,6 +263,24 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     let frameId: number;
     let time = 0;
 
+    // Throw sprite configuration
+    let throwSprite: THREE.Sprite | null = null;
+    let throwProgress = 0;
+    const throwStart = new THREE.Vector3();
+    const throwTarget = new THREE.Vector3();
+
+    // Active food lying on the ground
+    let activeFoodSprite: THREE.Sprite | null = null;
+    let activeFoodPos = new THREE.Vector3();
+    let activeFoodTimer = 0;
+
+    const EMOJI_MAP = {
+      COFFEE: "☕",
+      ENERGY_DRINK: "⚡",
+      PIZZA: "🍕",
+      BANANA: "🍌"
+    };
+
     const monsterPos = new THREE.Vector3(0, 0, 0);
     const targetPos = new THREE.Vector3(0, 0, 0);
     let walkState: "idle" | "walk" | "joy" = "idle";
@@ -275,8 +337,6 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     const mouse = new THREE.Vector2();
 
     const onPointerDown = (event: PointerEvent) => {
-      if (!isRanchTop || animationState !== "idle" || size) return;
-      
       const rect = container.getBoundingClientRect();
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
@@ -292,20 +352,124 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         const targetX = Math.max(-55, Math.min(55, point.x));
         const targetZ = Math.max(-55, Math.min(55, point.z));
 
-        targetPos.set(targetX, 0, targetZ);
-        walkState = "walk";
-        stateTimer = 400; // Limit walk duration to prevent getting stuck
-        createTapEffect(targetX, targetZ);
+        if (onThrowExecuteRef.current) {
+          onThrowExecuteRef.current({ x: targetX, z: targetZ });
+        } else {
+          if (!isRanchTop || animationStateRef.current !== "idle" || size) return;
+          targetPos.set(targetX, 0, targetZ);
+          walkState = "walk";
+          stateTimer = 400; // Limit walk duration to prevent getting stuck
+          createTapEffect(targetX, targetZ);
+        }
       }
     };
 
     container.addEventListener("pointerdown", onPointerDown);
 
+    triggerThrowRef.current = (item, target) => {
+      if (throwSprite || activeFoodSprite) return;
+      const emoji = EMOJI_MAP[item];
+      if (emoji) {
+        throwProgress = 0;
+        throwStart.set(camera.position.x, camera.position.y - 4, camera.position.z - 15);
+        throwTarget.set(target.x, 0.4, target.z);
+
+        const canvas = document.createElement("canvas");
+        canvas.width = 64;
+        canvas.height = 64;
+        const ctx = canvas.getContext("2d")!;
+        ctx.font = "48px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(emoji, 32, 32);
+
+        const texture = new THREE.CanvasTexture(canvas);
+        const mat = new THREE.SpriteMaterial({ map: texture, transparent: true });
+        throwSprite = new THREE.Sprite(mat);
+        throwSprite.scale.set(6, 6, 1);
+        throwSprite.position.copy(throwStart);
+        scene.add(throwSprite);
+      }
+    };
+
     const animate = () => {
       frameId = requestAnimationFrame(animate);
-      time += 1;
+      time++;
 
-      if (animationState !== "idle") {
+      // Update throw sprite physics
+      if (throwSprite) {
+        throwProgress += 0.055; // Faster throw
+        throwSprite.position.lerpVectors(throwStart, throwTarget, throwProgress);
+        const height = Math.sin(throwProgress * Math.PI) * 15; // Higher arc
+        throwSprite.position.y += height;
+        throwSprite.material.rotation = throwProgress * Math.PI * 6;
+
+        if (throwProgress >= 1.0) {
+          // Lands on ground! Transfer throwSprite to activeFoodSprite
+          activeFoodSprite = throwSprite;
+          activeFoodPos.copy(throwTarget);
+          activeFoodTimer = 600; // 10 seconds timeout
+          throwSprite = null;
+        }
+      }
+
+      // Update food lying on ground
+      if (activeFoodSprite) {
+        activeFoodTimer--;
+        
+        // Gentle bobbing and spinning
+        activeFoodSprite.position.y = 0.5 + Math.abs(Math.sin(time * 0.05)) * 0.5;
+        activeFoodSprite.material.rotation = Math.sin(time * 0.02) * 0.2;
+
+        const distToMonster = monsterPos.distanceTo(activeFoodPos);
+
+        if (distToMonster < 6.5) {
+          // Monster catches/eats it!
+          scene.remove(activeFoodSprite);
+          activeFoodSprite.material.map?.dispose();
+          activeFoodSprite.material.dispose();
+          activeFoodSprite = null;
+
+          // Sparkle capture particles
+          for (let i = 0; i < 8; i++) {
+            const pMat = new THREE.MeshBasicMaterial({
+              color: 0xffeb3b,
+              transparent: true,
+              opacity: 0.9
+            });
+            const pGeom = new THREE.BoxGeometry(0.7, 0.7, 0.7);
+            const p = new THREE.Mesh(pGeom, pMat);
+            p.position.copy(monsterPos).add(new THREE.Vector3((Math.random() - 0.5) * 3, 2 + (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3));
+            scene.add(p);
+            activeParticles.push({
+              mesh: p,
+              velocity: new THREE.Vector3((Math.random() - 0.5) * 0.3, 0.3 + Math.random() * 0.3, (Math.random() - 0.5) * 0.3),
+              life: 0,
+              maxLife: 15 + Math.random() * 10
+            });
+          }
+
+          // Trigger joy animation
+          walkState = "joy";
+          joyTimer = 65;
+
+          if (onItemCatchRef.current) {
+            onItemCatchRef.current();
+          }
+        } else if (activeFoodTimer <= 0) {
+          // Timeout! Fade away and reclaim
+          scene.remove(activeFoodSprite);
+          activeFoodSprite.material.map?.dispose();
+          activeFoodSprite.material.dispose();
+          activeFoodSprite = null;
+
+          if (onItemTimeoutRef.current) {
+            onItemTimeoutRef.current();
+          }
+        }
+      }
+
+      if (animationStateRef.current !== "idle") {
         monsterPos.set(0, 0, 0);
         walkState = "idle";
       }
@@ -321,7 +485,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         p.life++;
         p.mesh.scale.setScalar(1.0 - p.life / p.maxLife);
         
-        if (animationState === "sleep") {
+        if (animationStateRef.current === "sleep") {
           p.mesh.position.x += Math.sin(p.life * 0.08) * 0.06;
         }
 
@@ -358,7 +522,15 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         monsterGroup.position.y = Math.sin(time * 0.02) * 0.6;
         monsterGroup.rotation.y = time * 0.015;
       }
-      else if (animationState === "idle") {
+      else if (animationStateRef.current === "idle") {
+        // If there is food on the ground, override target destination!
+        // Do NOT override if already eating/celebrating (walkState === "joy")
+        if (activeFoodSprite && walkState !== "joy") {
+          walkState = "walk";
+          targetPos.copy(activeFoodPos);
+          stateTimer = 400; // Extend timer to keep walking to food
+        }
+
         // Update tap effects inside loop
         for (let i = activeEffects.length - 1; i >= 0; i--) {
           const eff = activeEffects[i];
@@ -441,7 +613,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
           v.rotation.set(0, 0, 0);
         });
       }
-      else if (animationState === "work") {
+      else if (animationStateRef.current === "work") {
         monsterGroup.position.x = (Math.random() - 0.5) * 1.0;
         monsterGroup.position.y = (Math.random() - 0.5) * 1.0 + 0.5;
         monsterGroup.rotation.y = time * 0.11; 
@@ -450,7 +622,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
           spawnDustParticle();
         }
       }
-      else if (animationState === "sleep") {
+      else if (animationStateRef.current === "sleep") {
         const breathe = Math.sin(time * 0.018);
         monsterGroup.position.y = breathe * 0.4;
         monsterGroup.scale.set(1.0, 1.0 + breathe * 0.02, 1.0);
@@ -460,7 +632,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
           spawnSleepParticle();
         }
       }
-      else if (animationState === "dead") {
+      else if (animationStateRef.current === "dead") {
         voxels.forEach((v, idx) => {
           const speed = 0.4 + (idx % 6) * 0.08;
           const dirX = Math.sin(idx * 8.2) * 0.35;
@@ -508,8 +680,20 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         eff.mesh.geometry.dispose();
         (eff.mesh.material as THREE.Material).dispose();
       });
+
+      if (throwSprite) {
+        scene.remove(throwSprite);
+        throwSprite.material.map?.dispose();
+        throwSprite.material.dispose();
+      }
+
+      if (activeFoodSprite) {
+        scene.remove(activeFoodSprite);
+        activeFoodSprite.material.map?.dispose();
+        activeFoodSprite.material.dispose();
+      }
     };
-  }, [monster, animationState, size, isSummonMode, isRanchTop]);
+  }, [size, isSummonMode, isRanchTop]);
 
   return (
     <div className="w-full h-full relative overflow-hidden flex items-center justify-center">
