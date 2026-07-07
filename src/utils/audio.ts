@@ -137,6 +137,71 @@ class AudioSynth {
     this.playTone(150, 0.3, "sawtooth", 0.15);
   }
 
+  public playCoin() {
+    this.playTone(987.77, 0.08, "square", 0.05); // B5
+    setTimeout(() => {
+      this.playTone(1318.51, 0.22, "square", 0.05); // E6
+    }, 60);
+  }
+
+  public playTextChar() {
+    // Soft, chirpy triangle wave around 300Hz-345Hz for text typing talk
+    this.playTone(300 + Math.random() * 45, 0.025, "triangle", 0.05);
+  }
+
+  public playMonsterJoy() {
+    // Cute high-pitched chiptune sound ("Kyuu-in! ✨")
+    this.playTone(523.25, 0.05, "triangle", 0.08); // C5
+    setTimeout(() => {
+      this.playTone(783.99, 0.05, "triangle", 0.08); // G5
+    }, 40);
+    setTimeout(() => {
+      this.playTone(1046.50, 0.15, "triangle", 0.08, 1318.51); // C6 -> E6 (slide)
+    }, 80);
+  }
+
+  public playMonsterSad() {
+    // Shonbori down-pitch sound ("Kyuuu... 😢")
+    this.playTone(330, 0.12, "sine", 0.09, 220); // E4 -> A3
+    setTimeout(() => {
+      this.playTone(220, 0.20, "sine", 0.07, 165); // A3 -> E3
+    }, 100);
+  }
+
+  public playBag() {
+    this.playTone(330, 0.08, "triangle", 0.08);
+    setTimeout(() => {
+      this.playTone(440, 0.12, "triangle", 0.08);
+    }, 50);
+  }
+
+  public playThrow() {
+    this.playTone(260, 0.18, "sine", 0.08, 660);
+  }
+
+  public playEat() {
+    this.playTone(600, 0.04, "triangle", 0.15);
+    setTimeout(() => {
+      this.playTone(450, 0.04, "triangle", 0.15);
+    }, 50);
+    setTimeout(() => {
+      this.playTone(700, 0.07, "triangle", 0.12);
+    }, 100);
+  }
+
+  public playScold() {
+    this.playTone(220, 0.16, "sawtooth", 0.10, 110);
+  }
+
+  public playPraise() {
+    const notes = [659.25, 783.99, 987.77, 1318.51];
+    notes.forEach((freq, idx) => {
+      setTimeout(() => {
+        this.playTone(freq, 0.12, "sine", 0.06);
+      }, idx * 50);
+    });
+  }
+
   public playFanfare() {
     // Joyous fanfare
     const arpeggio = [523.25, 659.25, 783.99, 659.25, 783.99, 1046.50];
@@ -152,22 +217,22 @@ class AudioSynth {
     if (!this.ctx || this.isBgmPlaying) return;
     this.isBgmPlaying = true;
 
-    // Simple 8-bit arpeggiated loop
-    const baseTempo = 150; // ms per beat
-    // Happy, cute retro progression: C - G - Am - F
+    // Slower, relaxed chill tempo (420ms per beat)
+    const baseTempo = 420; 
+    // Healing & cozy chords: Cmaj7 -> Fmaj7 -> G -> C
     const melody = [
-      // Bar 1: C major
-      261.63, 329.63, 392.00, 329.63,
+      // Bar 1: Cmaj7 (C-E-G-B)
+      261.63, 329.63, 392.00, 493.88,
+      392.00, 329.63, 261.63, 329.63,
+      // Bar 2: Fmaj7 (F-A-C-E)
+      349.23, 440.00, 523.25, 659.25,
+      523.25, 440.00, 349.23, 440.00,
+      // Bar 3: G (G-B-D-G)
+      392.00, 493.88, 587.33, 783.99,
+      587.33, 493.88, 392.00, 493.88,
+      // Bar 4: C (C-E-G-C)
       261.63, 329.63, 392.00, 523.25,
-      // Bar 2: G major
-      196.00, 246.94, 293.66, 246.94,
-      196.00, 246.94, 293.66, 392.00,
-      // Bar 3: A minor
-      220.00, 261.63, 329.63, 261.63,
-      220.00, 261.63, 329.63, 440.00,
-      // Bar 4: F major
-      174.61, 220.00, 261.63, 220.00,
-      349.23, 261.63, 220.00, 174.61
+      392.00, 329.63, 261.63, 196.00
     ];
 
     let noteIndex = 0;
@@ -178,12 +243,12 @@ class AudioSynth {
       }
       
       const freq = melody[noteIndex];
-      // Play a very soft, mellow triangle wave for BGM
-      this.playTone(freq, 0.12, "triangle", 0.03);
+      // Play a soft, mellow triangle wave for chilling BGM
+      this.playTone(freq, 0.28, "triangle", 0.02);
       
-      // Add a tiny bass line on beat 1 and 5
-      if (noteIndex % 4 === 0) {
-        this.playTone(freq / 2, 0.2, "sine", 0.04);
+      // Gentle sine bass line on beat 1 of each 8-beat bar
+      if (noteIndex % 8 === 0) {
+        this.playTone(freq / 2, 0.8, "sine", 0.03);
       }
 
       noteIndex = (noteIndex + 1) % melody.length;

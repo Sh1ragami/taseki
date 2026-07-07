@@ -5,6 +5,39 @@ import { generateMonster, getMockRepositories } from "./utils/monster";
 import type { Monster, MonsterStats } from "./utils/monster";
 import { MonsterRenderer } from "./components/MonsterRenderer";
 
+const TypewriterText: React.FC<{
+  text: string;
+  speed?: number;
+  onComplete?: () => void;
+}> = ({ text, speed = 40, onComplete }) => {
+  const [displayedText, setDisplayedText] = useState("");
+
+  useEffect(() => {
+    setDisplayedText("");
+    let index = 0;
+    const interval = setInterval(() => {
+      if (index < text.length) {
+        const char = text[index];
+        setDisplayedText((prev) => prev + char);
+        
+        // Play typing audio sound if not spaces
+        if (char !== " " && char !== "　" && char !== "\n" && char !== "," && char !== "." && char !== "!" && char !== "?") {
+          audio.playTextChar();
+        }
+        
+        index++;
+      } else {
+        clearInterval(interval);
+        if (onComplete) onComplete();
+      }
+    }, speed);
+
+    return () => clearInterval(interval);
+  }, [text, speed, onComplete]);
+
+  return <span>{displayedText}</span>;
+};
+
 const GithubIcon = () => (
   <svg className="w-4.5 h-4.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
     <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" />
@@ -50,7 +83,7 @@ export default function App() {
     }
   };
 
-  const changeRanchSubScreen = (nextSub: "TRAIN" | "SHRINE" | "COLLECTION" | "ITEM" | "STATUS" | "TOWN" | null) => {
+  const changeRanchSubScreen = (nextSub: "TRAIN" | "SHRINE" | "COLLECTION" | "ITEM" | "STATUS" | "TOWN" | "SHOP" | null) => {
     setIsTransitioning(true);
     setTimeout(() => {
       if (nextSub === null) {
@@ -99,9 +132,37 @@ export default function App() {
   const [gold, setGold] = useState(2000);
   
   // Ranch sub-screen transitions (Defaulting to null to stay clean at start)
-  const [ranchSubScreen, setRanchSubScreen] = useState<"TRAIN" | "SHRINE" | "COLLECTION" | "ITEM" | "STATUS" | "TOWN" | null>(null);
+  const [ranchSubScreen, setRanchSubScreen] = useState<"TRAIN" | "SHRINE" | "COLLECTION" | "ITEM" | "STATUS" | "TOWN" | "SHOP" | null>(null);
   const [trainMenu, setTrainMenu] = useState<"MAIN" | "WORK" | "TRAIN_SELECT">("MAIN");
   const [ranchMenuTab, setRanchMenuTab] = useState<"MAIN" | "SCHEDULE">("MAIN");
+
+  // Inventory and Thrown Items
+  const [inventory, setInventory] = useState<Record<string, number>>({
+    COFFEE: 1,
+    ENERGY_DRINK: 0,
+    PIZZA: 0,
+    BANANA: 0
+  });
+  const [thrownItem, setThrownItem] = useState<"COFFEE" | "ENERGY_DRINK" | "PIZZA" | "BANANA" | null>(null);
+  const [thrownItemTarget, setThrownItemTarget] = useState<{ x: number; z: number } | null>(null);
+  const [isBagOpen, setIsBagOpen] = useState(false);
+  const [selectedItemToThrow, setSelectedItemToThrow] = useState<"COFFEE" | "ENERGY_DRINK" | "PIZZA" | "BANANA" | null>(null);
+  const [thrownItemId, setThrownItemId] = useState<number>(0);
+  const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+  const [selectedShopItem, setSelectedShopItem] = useState<"COFFEE" | "ENERGY_DRINK" | "PIZZA" | "BANANA">("COFFEE");
+
+  useEffect(() => {
+    if (!selectedItemToThrow) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      setMousePos({ x: e.clientX, y: e.clientY });
+    };
+
+    window.addEventListener("mousemove", handleMouseMove);
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+    };
+  }, [selectedItemToThrow]);
   
   // Shrine tabs within the shrine subscreen
   const [shrineTab, setShrineTab] = useState<"MENU" | "RECONSTRUCT" | "MANAGE" | "SUMMON_SELECT">("MENU");
@@ -185,6 +246,7 @@ export default function App() {
         setCurrentYear(loadedYear);
         setLogs(game.logs || []);
         setGold(game.gold !== undefined ? game.gold : 2000);
+        setInventory(game.inventory || { COFFEE: 1, ENERGY_DRINK: 0, PIZZA: 0, BANANA: 0 });
         changeScreen("RANCH");
         changeRanchSubScreen(null); // stay clean at start
       } catch (e) {
@@ -269,6 +331,9 @@ export default function App() {
       setSummonStep("ANNOUNCE_MONSTER");
       
       setTimeout(() => {
+        if (!isMuted) {
+          audio.stopSummonBgm();
+        }
         changeSummonStep("AFTER_TALK");
       }, 2200);
     }, 5200);
@@ -396,6 +461,9 @@ export default function App() {
     setSummonStep("BEFORE_TALK");
     changeScreen("SUMMON");
     
+    setInventory({ COFFEE: 1, ENERGY_DRINK: 0, PIZZA: 0, BANANA: 0 });
+    setThrownItem(null);
+    
     setCurrentWeek(1);
     setCurrentMonth(1);
     setCurrentYear(1001);
@@ -451,7 +519,7 @@ export default function App() {
     return { text: "超スパルタ", color: "text-purple-500" };
   };
 
-  const progressWeek = (updatedMonster: Monster, newLog: string) => {
+  const progressWeek = (updatedMonster: Monster, newLog: string, nextInventory = inventory) => {
     let nextWeek = currentWeek + 1;
     let nextMonth = currentMonth;
     let nextYear = currentYear;
@@ -570,14 +638,14 @@ export default function App() {
       
       updatedMonster.lifespan -= 2;
       setMonster(updatedMonster);
-      saveGame(updatedMonster, nextWeek, nextMonth, nextYear, updatedLogs);
+      saveGame(updatedMonster, nextWeek, nextMonth, nextYear, updatedLogs, gold, nextInventory);
       return;
     }
 
     setMonster(updatedMonster);
     const updatedLogs = [finalLog, ...logs];
     setLogs(updatedLogs);
-    saveGame(updatedMonster, nextWeek, nextMonth, nextYear, updatedLogs);
+    saveGame(updatedMonster, nextWeek, nextMonth, nextYear, updatedLogs, gold, nextInventory);
   };
 
   const saveGame = (
@@ -586,7 +654,8 @@ export default function App() {
     m = currentMonth,
     y = currentYear,
     currentLogs = logs,
-    currentGold = gold
+    currentGold = gold,
+    currentInventory = inventory
   ) => {
     if (currentMonster === null) {
       localStorage.removeItem("mf_active_game");
@@ -597,7 +666,8 @@ export default function App() {
         month: m,
         year: y,
         logs: currentLogs,
-        gold: currentGold
+        gold: currentGold,
+        inventory: currentInventory
       }));
     }
   };
@@ -637,7 +707,7 @@ export default function App() {
     if (isSlacking) {
       if (!isMuted) audio.playError();
       setTrainingState("idle");
-      setActionMessage(`${monster.name} はサボってコードを読まずに遊んでいます！`);
+      setActionMessage(`${monster.name} はサボって遊んでいます！`);
       
       setTimeout(() => {
         setSlackOffEvent({
@@ -664,7 +734,7 @@ export default function App() {
       updated.stats.pow = Math.max(0, updated.stats.pow - down);
       updated.fatigue = Math.min(100, updated.fatigue + 10);
       updated.stress = Math.min(100, updated.stress + 5);
-      msg = `【軽修行: 学問】 かしこさ +${up} / ちから -${down}`;
+      msg = `【軽修行: 読書】 かしこさ +${up} / ちから -${down}`;
     } else if (type === "BUILD") {
       const up = 8 + Math.floor(Math.random() * 6);
       const down = 3 + Math.floor(Math.random() * 3);
@@ -672,7 +742,7 @@ export default function App() {
       updated.stats.spd = Math.max(0, updated.stats.spd - down);
       updated.fatigue = Math.min(100, updated.fatigue + 12);
       updated.stress = Math.min(100, updated.stress + 6);
-      msg = `【軽修行: ビルド】 丈夫さ +${up} / 回避 -${down}`;
+      msg = `【軽修行: 岩崩し】 丈夫さ +${up} / 回避 -${down}`;
     } else if (type === "DEBUG") {
       const up = 8 + Math.floor(Math.random() * 6);
       const down = 3 + Math.floor(Math.random() * 3);
@@ -680,7 +750,7 @@ export default function App() {
       updated.stats.lif = Math.max(0, updated.stats.lif - down);
       updated.fatigue = Math.min(100, updated.fatigue + 11);
       updated.stress = Math.min(100, updated.stress + 5);
-      msg = `【軽修行: デバッグ】 命中 +${up} / ライフ -${down}`;
+      msg = `【軽修行: 的当て】 命中 +${up} / ライフ -${down}`;
     } else if (type === "REFACTOR") {
       const up = 8 + Math.floor(Math.random() * 6);
       const down = 3 + Math.floor(Math.random() * 3);
@@ -688,7 +758,7 @@ export default function App() {
       updated.stats.def = Math.max(0, updated.stats.def - down);
       updated.fatigue = Math.min(100, updated.fatigue + 9);
       updated.stress = Math.min(100, updated.stress + 5);
-      msg = `【軽修行: リファクタ】 回避 +${up} / 丈夫さ -${down}`;
+      msg = `【軽修行: 反復横跳び】 回避 +${up} / 丈夫さ -${down}`;
     } else if (type === "HACKATHON") {
       const upInt = 18 + Math.floor(Math.random() * 10);
       const upPow = 10 + Math.floor(Math.random() * 8);
@@ -698,7 +768,7 @@ export default function App() {
       updated.stats.def = Math.max(0, updated.stats.def - down);
       updated.fatigue = Math.min(100, updated.fatigue + 38);
       updated.stress = Math.min(100, updated.stress + 22);
-      msg = `🔥【重修行: ハッカソン】 INT+${upInt} / POW+${upPow} / DEF-${down}`;
+      msg = `🔥【重修行: 遺跡探検】 賢さ+${upInt} / ちから+${upPow} / 丈夫さ-${down}`;
     } else if (type === "DEPLOY") {
       const upLif = 16 + Math.floor(Math.random() * 10);
       const upDef = 12 + Math.floor(Math.random() * 8);
@@ -708,11 +778,12 @@ export default function App() {
       updated.stats.spd = Math.max(0, updated.stats.spd - down);
       updated.fatigue = Math.min(100, updated.fatigue + 35);
       updated.stress = Math.min(100, updated.stress + 20);
-      msg = `🚀【重修行: デプロイ】 LIF+${upLif} / DEF+${upDef} / SPD-${down}`;
+      msg = `🌊【重修行: 滝行】 ライフ+${upLif} / 丈夫さ+${upDef} / 回避-${down}`;
     }
 
     updated.loyalty = Math.min(100, updated.loyalty + 1);
     setActionMessage(msg);
+    if (!isMuted) audio.playMonsterJoy();
 
     setTimeout(() => {
       setActionMessage("");
@@ -721,6 +792,7 @@ export default function App() {
       const calendarLog = `[YEAR ${currentYear}, MONTH ${currentMonth}, WEEK ${currentWeek}] ${msg}`;
       progressWeek(updated, calendarLog);
       setIsActionActive(false);
+      setRanchSubScreen(null); // Return directly to Ranch Top!
     }, 1800);
   };
 
@@ -770,17 +842,17 @@ export default function App() {
       fatigueUp = 10;
       stressUp = 5;
       goldGained = 80;
-      workName = "サーバー監視";
+      workName = "畑見張り";
     } else if (type === "DEBUG_HELP") {
       fatigueUp = 18;
       stressUp = 10;
       goldGained = 150;
-      workName = "デバッグ手伝い";
+      workName = "荷物運び";
     } else if (type === "OUTSOURCE") {
       fatigueUp = 32;
       stressUp = 20;
       goldGained = 320;
-      workName = "受託開発";
+      workName = "鉱石採掘";
     }
 
     const updated = { ...monster };
@@ -801,13 +873,21 @@ export default function App() {
       const calendarLog = `[YEAR ${currentYear}, MONTH ${currentMonth}, WEEK ${currentWeek}] ${msg}`;
       progressWeek(updated, calendarLog);
       setIsActionActive(false);
-      setTrainMenu("MAIN");
+      setRanchSubScreen(null); // Return directly to Ranch Top!
     }, 1800);
   };
 
   const handleScoldChoice = (scold: boolean) => {
     if (!monster || !slackOffEvent) return;
-    playConfirm();
+    if (!isMuted) {
+      if (scold) {
+        audio.playScold();
+        audio.playMonsterSad();
+      } else {
+        audio.playPraise();
+        audio.playMonsterJoy();
+      }
+    }
 
     const updated = { ...monster };
     let logText = "";
@@ -906,6 +986,131 @@ export default function App() {
     }, 1500);
   };
 
+  // Select an item from bag to prepare for physical throw
+  const handleSelectItemToThrow = (itemType: "COFFEE" | "ENERGY_DRINK" | "PIZZA" | "BANANA") => {
+    if (!monster || isActionActive) return;
+    if ((inventory[itemType] || 0) <= 0) {
+      if (!isMuted) audio.playError();
+      return;
+    }
+    playSelect();
+    setSelectedItemToThrow(itemType);
+    setIsBagOpen(false);
+    setActionMessage("3D農場をタップしてアイテムを投げてください！");
+  };
+
+  // Trigger physical throw animation on clicked ground coords
+  const handleThrowExecute = (coords: { x: number; z: number }) => {
+    if (!selectedItemToThrow || isActionActive) return;
+
+    // Do NOT lock entire screen (isActionActive) while food is mid-air or on ground
+    // to prevent background blurring and menu vanishing.
+    // Instead, just set thrownItem, which locks other actions implicitly.
+    setThrownItemId(Date.now());
+    setThrownItem(selectedItemToThrow);
+    setThrownItemTarget(coords);
+    setSelectedItemToThrow(null);
+    setActionMessage("そーれ、ポイッ！ (モンスターが寄ってきます)");
+    if (!isMuted) audio.playThrow();
+  };
+
+  // Reclaim item if not eaten by monster
+  const handleItemTimeout = () => {
+    setThrownItem(null);
+    setThrownItemTarget(null);
+    setSelectedItemToThrow(null);
+    setIsActionActive(false);
+
+    setActionMessage("誰も食べなかった。アイテムを回収しましたぞ。");
+    if (!isMuted) audio.playCancel();
+    setTimeout(() => setActionMessage(""), 1600);
+  };
+
+  // Called when item sprite hits the monster in 3D scene
+  const handleItemCatch = () => {
+    if (!monster || !thrownItem) return;
+
+    if (!isMuted) {
+      audio.playEat();
+      audio.playMonsterJoy();
+      setTimeout(() => {
+        audio.playFanfare();
+      }, 350);
+    }
+
+    const updated = { ...monster };
+    let msg = "";
+    const spentType = thrownItem;
+
+    // Deduct inventory item *only* on successful eat!
+    const nextInv = { ...inventory };
+    nextInv[spentType] = Math.max(0, (nextInv[spentType] || 0) - 1);
+    setInventory(nextInv);
+
+    if (thrownItem === "COFFEE") {
+      updated.fatigue = Math.max(0, updated.fatigue - 8);
+      updated.stress = Math.max(0, updated.stress - 8);
+      updated.weight = Math.max(-50, updated.weight - 1);
+      msg = `${monster.name} は投げられたコーヒーを飲んだ！ (疲労 -8 / ストレス -8 / 状態 -1)`;
+    } else if (thrownItem === "ENERGY_DRINK") {
+      updated.fatigue = Math.max(0, updated.fatigue - 35);
+      updated.stress = Math.min(100, updated.stress + 18);
+      msg = `${monster.name} はエナジードリンクを飲んで目が冴えた！ (疲労 -35 / ストレス +18)`;
+    } else if (thrownItem === "PIZZA") {
+      updated.fatigue = Math.max(0, updated.fatigue - 15);
+      updated.stress = Math.max(0, updated.stress - 20);
+      updated.weight = Math.min(50, updated.weight + 5);
+      msg = `${monster.name} はピザをハグハグと食べた！ (疲労 -15 / ストレス -20 / 状態 +5)`;
+    } else if (thrownItem === "BANANA") {
+      updated.loyalty = Math.min(100, updated.loyalty + 10);
+      updated.fatigue = Math.max(0, updated.fatigue - 5);
+      msg = `${monster.name} はバナナをモグモグと平らげた！ (忠誠度 +10 / 疲労 -5)`;
+    }
+
+    setMonster(updated);
+    setActionMessage(msg);
+
+    // Save and progress week!
+    setTimeout(() => {
+      setActionMessage("");
+      setThrownItem(null);
+      setThrownItemTarget(null);
+      setSelectedItemToThrow(null);
+      
+      const calendarLog = `[YEAR ${currentYear}, MONTH ${currentMonth}, WEEK ${currentWeek}] アイテム使用: ${msg}`;
+      progressWeek(updated, calendarLog, nextInv);
+      setIsActionActive(false);
+    }, 1800);
+  };
+
+  const handleBuyItem = (itemType: "COFFEE" | "ENERGY_DRINK" | "PIZZA" | "BANANA") => {
+    const prices = {
+      COFFEE: 80,
+      ENERGY_DRINK: 150,
+      PIZZA: 250,
+      BANANA: 100
+    };
+    const cost = prices[itemType];
+    if (gold < cost) {
+      if (!isMuted) audio.playError();
+      setActionMessage("資金(G)が不足しています。");
+      setTimeout(() => setActionMessage(""), 1200);
+      return;
+    }
+
+    const nextGold = gold - cost;
+    setGold(nextGold);
+    
+    const nextInv = {
+      ...inventory,
+      [itemType]: (inventory[itemType] || 0) + 1
+    };
+    setInventory(nextInv);
+    if (!isMuted) audio.playCoin();
+
+    saveGame(monster, currentWeek, currentMonth, currentYear, logs, nextGold, nextInv);
+  };
+
   const handleRest = () => {
     if (!monster || isActionActive) return;
 
@@ -936,6 +1141,11 @@ export default function App() {
   const resetGame = () => {
     playCancel();
     setMonster(null);
+    setInventory({ COFFEE: 1, ENERGY_DRINK: 0, PIZZA: 0, BANANA: 0 });
+    setThrownItem(null);
+    setThrownItemTarget(null);
+    setSelectedItemToThrow(null);
+    setIsBagOpen(false);
     saveGame(null);
     changeScreen("TITLE");
   };
@@ -968,9 +1178,11 @@ export default function App() {
           backgroundImage: `url(${
             ranchSubScreen === "TRAIN"
               ? (trainMenu === "WORK" ? "/work.jpg" : "/grow.jpeg")
-              : (ranchSubScreen === "TOWN" ? "/map.jpg" : (ranchSubScreen === "SHRINE" ? "/spawn.jpg" : "/background.jpg"))
+              : (ranchSubScreen === "TOWN" ? "/map.jpg" : 
+                (ranchSubScreen === "SHRINE" ? "/spawn.jpg" : 
+                (ranchSubScreen === "SHOP" ? "/shop.jpg" : "/background.jpg")))
           })`,
-          filter: (ranchSubScreen === "TOWN" || ranchSubScreen === "SHRINE" || (ranchSubScreen === "TRAIN" && trainMenu === "TRAIN_SELECT"))
+          filter: (ranchSubScreen === "TOWN" || ranchSubScreen === "SHRINE" || (ranchSubScreen === "TRAIN" && trainMenu === "TRAIN_SELECT") || ranchSubScreen === "SHOP")
             ? "none"
             : "saturate(0.55) brightness(0.68) sepia(0.25) contrast(0.95)"
         }}
@@ -1117,24 +1329,36 @@ export default function App() {
                 <div className="absolute -top-3.5 left-8 z-20 bg-[#1a2d42]/95 border border-[#3b5e8c]/80 px-4 py-1 rounded shadow-md text-xs font-extrabold text-white tracking-widest">
                   モンスター神殿
                 </div>
-                <div className="w-[450px] h-[250px] rounded-xl border-4 border-[#3a3028] bg-black/80 overflow-hidden shadow-2xl relative">
+                <div className="w-[450px] h-[250px] rounded-xl border-4 border-[#3a3028] bg-black/85 overflow-hidden shadow-2xl relative">
                   <div 
-                    className="w-full h-full bg-cover bg-center opacity-90"
+                    className="w-full h-full bg-cover bg-center opacity-40 absolute inset-0"
                     style={{ backgroundImage: "url('/spawn.jpg')" }}
                   />
-                  <div className="absolute inset-0 bg-[#dfb73c]/5 animate-pulse"></div>
+                  <div className="absolute inset-0 bg-[#dfb73c]/5 animate-pulse z-0"></div>
+                  
+                  {/* AFTER_TALKのときだけ、この神殿の四角いウィンドウの中にモンスターを小さく静止表示 */}
+                  {summonStep === "AFTER_TALK" && (
+                    <div className="absolute inset-0 w-full h-full z-10">
+                      <MonsterRenderer 
+                        monster={tempSummonedMonster} 
+                        animationState="idle" 
+                        isSummonMode={false}
+                        size={180}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             )}
 
-            {(summonStep === "SPAWNING" || summonStep === "ANNOUNCE_MONSTER" || summonStep === "NAMING_PROMPT") && (
+            {(summonStep === "SPAWNING" || summonStep === "ANNOUNCE_MONSTER") && (
               <div 
-                key="summon-stage-wrapper"
+                key="summon-stage-wrapper-spawning"
                 className="absolute inset-0 z-10 w-full h-full flex flex-col items-center justify-center animate-[fadeIn_1s_ease-out_forwards]"
               >
                 <div className="w-full h-full absolute inset-0">
                   <MonsterRenderer 
-                    key="summon-stage-renderer"
+                    key="summon-stage-renderer-spawning"
                     monster={tempSummonedMonster} 
                     animationState="idle" 
                     isSummonMode={true}
@@ -1143,18 +1367,34 @@ export default function App() {
               </div>
             )}
 
+            {summonStep === "NAMING_PROMPT" && (
+              <div 
+                key="summon-stage-wrapper-naming"
+                className="absolute inset-0 z-10 w-full h-full flex flex-col items-center justify-center animate-[fadeIn_0.5s_ease-out_forwards]"
+              >
+                <div className="w-full h-full absolute inset-0">
+                  <MonsterRenderer 
+                    key="summon-stage-renderer-naming"
+                    monster={tempSummonedMonster} 
+                    animationState="idle" 
+                    isSummonMode={false}
+                  />
+                </div>
+              </div>
+            )}
+
             {(summonStep === "BEFORE_TALK" || summonStep === "AFTER_TALK") && (
               <div className="w-full h-32 bg-[#1d1611]/95 border-t-2 border-b-2 border-[#52453a] z-20 flex items-center px-24 relative shrink-0 mb-4 shadow-2xl">
-                <div className="absolute -top-12 left-28 w-20 h-28 flex flex-col justify-end items-center z-30 pointer-events-none">
-                  <span className="text-7xl drop-shadow-[0_4px_8px_rgba(0,0,0,0.9)] select-none">👵</span>
+                <div className="absolute bottom-[-32px] left-24 w-44 h-64 flex flex-col justify-end items-center z-30 pointer-events-none">
+                  <img src="/father.png" alt="Priest" className="w-full h-full object-contain filter drop-shadow-[0_4px_8px_rgba(0,0,0,0.9)]" />
                 </div>
                 
-                <div className="pl-32 flex-1 flex flex-col justify-center text-left font-bold text-white text-base md:text-lg tracking-widest leading-relaxed">
+                <div className="pl-52 flex-1 flex flex-col justify-center text-left font-bold text-white text-base md:text-lg tracking-widest leading-relaxed">
                   {summonStep === "BEFORE_TALK" && (
-                    <div>それでは誕生させますぞ</div>
+                    <TypewriterText text="それでは誕生させますぞ" speed={45} />
                   )}
                   {summonStep === "AFTER_TALK" && (
-                    <div>無事に成功しましたぞ！</div>
+                    <TypewriterText text="無事に成功しましたぞ！" speed={45} />
                   )}
                 </div>
 
@@ -1223,13 +1463,19 @@ export default function App() {
             {/* 5A. FULLSCREEN 3D WEBGL STAGE (Z-0) */}
             {monster && ranchSubScreen !== "SHRINE" && ranchSubScreen !== "TOWN" && (
               <div className={`absolute inset-0 z-0 select-none pointer-events-auto transition-all duration-300 ${
-                isActionActive ? "blur-md opacity-40 scale-95" : ""
+                isActionActive && !thrownItem ? "blur-md opacity-40 scale-95" : ""
               }`}>
                 <MonsterRenderer 
                   monster={monster} 
-                  animationState={ranchSubScreen === "TRAIN" ? trainingState : (actionMessage ? "work" : "idle")} 
+                  animationState={ranchSubScreen === "TRAIN" ? trainingState : ((actionMessage && !selectedItemToThrow && !thrownItem) ? "work" : "idle")} 
                   offsetX={ranchSubScreen === "STATUS" ? 32 : 0}
                   isRanchTop={ranchSubScreen === null}
+                  thrownItem={thrownItem}
+                  thrownItemTarget={thrownItemTarget}
+                  thrownItemId={thrownItemId}
+                  onItemCatch={handleItemCatch}
+                  onItemTimeout={handleItemTimeout}
+                  onThrowExecute={selectedItemToThrow ? handleThrowExecute : undefined}
                 />
               </div>
             )}
@@ -1246,7 +1492,7 @@ export default function App() {
             )}
 
             {/* --- RIGHT RETRO MENU PANEL (MF1 style) --- */}
-            {monster && ranchSubScreen === null && !isActionActive && (
+            {monster && ranchSubScreen === null && !isActionActive && !thrownItem && !selectedItemToThrow && (
               <div className="absolute top-6 right-8 z-30 pointer-events-auto flex flex-col w-44 font-mono select-none shadow-2xl border-2 border-gray-400 bg-[#1f1e1d]/90">
                 <div className="border border-white/20 p-1 flex flex-col space-y-1 bg-black/40">
                   
@@ -1254,12 +1500,12 @@ export default function App() {
                   {ranchMenuTab === "MAIN" && (
                     <>
                       {[
-                        { text: "日程", action: () => { playSelect(); setRanchMenuTab("SCHEDULE"); } },
-                        { text: "ショップ", action: () => {}, disabled: true },
-                        { text: "データ", action: () => { playSelect(); changeRanchSubScreen("STATUS"); } },
-                        { text: "セーブ", action: () => { playConfirm(); saveGame(monster); setActionMessage("データをセーブしました。"); setTimeout(() => setActionMessage(""), 1500); } },
-                        { text: "設定", action: () => { playConfirm(); setIsMenuOpen(true); } },
-                        { text: "街へ行く", action: () => { playSelect(); changeRanchSubScreen("TOWN"); } },
+                        { text: "日程", action: () => { playSelect(); setRanchMenuTab("SCHEDULE"); }, disabled: false },
+                        { text: "ショップ", action: () => { playSelect(); changeRanchSubScreen("SHOP"); }, disabled: false },
+                        { text: "データ", action: () => { playSelect(); changeRanchSubScreen("STATUS"); }, disabled: false },
+                        { text: "セーブ", action: () => { playConfirm(); saveGame(monster); setActionMessage("データをセーブしました。"); setTimeout(() => setActionMessage(""), 1500); }, disabled: false },
+                        { text: "設定", action: () => { playConfirm(); setIsMenuOpen(true); }, disabled: false },
+                        { text: "街へ行く", action: () => { playSelect(); changeRanchSubScreen("TOWN"); }, disabled: false },
                       ].map((item, idx) => (
                         <button
                           key={idx}
@@ -1402,9 +1648,9 @@ export default function App() {
 
             {/* Training Action Movie Pop-up Window (Integrated Trainer icons overlay) */}
             {isActionActive && currentActionType !== null && monster && (
-              <div className="absolute inset-0 bg-black/55 z-[99] flex flex-col items-center justify-center p-4 select-none pointer-events-auto">
-                <div className="bg-[#2b241e] border-4 border-[#dfb73c] rounded-2xl p-4 shadow-2xl flex flex-col items-center space-y-4 w-72 h-80 relative animate-[fadeIn_0.2s_ease-out]">
-                  {/* Glowing neon window frame */}
+              <div className="absolute inset-0 bg-black/55 z-[99] flex flex-col items-center justify-between pb-0 select-none pointer-events-auto">
+                {/* 1. TV Box in the Center */}
+                <div className="mt-24 bg-[#2b241e] border-4 border-[#dfb73c] rounded-2xl p-4 shadow-2xl flex flex-col items-center w-80 h-[280px] relative animate-[fadeIn_0.2s_ease-out]">
                   <div className="absolute inset-0 rounded-xl border border-white/10 pointer-events-none"></div>
                   
                   {/* Inner TV box */}
@@ -1412,14 +1658,14 @@ export default function App() {
                     <MonsterRenderer 
                       monster={monster} 
                       animationState={trainingState} 
-                      size={200}
+                      size={240}
                     />
                     
                     {/* Animated Trainer Overlay */}
                     <div className="absolute inset-0 pointer-events-none z-10 flex items-end justify-between px-4 pb-2">
-                      {/* Trainer (👵 Nun/シスター) */}
-                      <div className="text-4xl filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)] select-none animate-[bounce_0.6s_infinite] origin-bottom">
-                        👵
+                      {/* Trainer (User standing image) */}
+                      <div className="w-14 h-14 select-none animate-[bounce_0.6s_infinite] origin-bottom shrink-0">
+                        <img src="/user.png" alt="Trainer" className="w-full h-full object-contain filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]" />
                       </div>
 
                       {/* Megaphone or Action Item Bubble */}
@@ -1435,18 +1681,22 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Tetris style subtext */}
-                  <div className="w-full text-center font-mono font-bold tracking-widest text-[#dfb73c] text-xs">
+                  {/* Mode subtext */}
+                  <div className="w-full text-center font-mono font-bold tracking-widest text-[#dfb73c] text-xs pt-1.5 border-t border-[#52453a]/30 mt-1">
                     {currentActionType === "TRAIN" && "🏋️ 修行中 (TRAIN)"}
                     {currentActionType === "REST" && "💤 休養中 (REST)"}
                     {currentActionType === "FEED" && "🍵 ケア中 (FEED)"}
                   </div>
-                  {actionMessage && (
-                    <div className="text-[10px] text-white font-mono text-center truncate w-full">
-                      {actionMessage}
-                    </div>
-                  )}
                 </div>
+
+                {/* 2. Sister-style Wide Dialogue Box at the Bottom */}
+                {actionMessage && (
+                  <div className="w-full h-32 bg-[#1d1611]/95 border-t-2 border-b-2 border-[#52453a] z-20 flex items-center justify-center px-16 relative shadow-2xl shrink-0 mt-8">
+                    <div className="max-w-4xl w-full text-center font-mono font-black text-[#dfb73c] text-sm md:text-base tracking-widest leading-relaxed">
+                      <TypewriterText text={actionMessage} speed={30} />
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1458,7 +1708,7 @@ export default function App() {
                     🚨 警告: 育成サボり発生
                   </div>
                   <p className="text-xs md:text-sm text-gray-300 font-mono mb-6 leading-relaxed">
-                    {monster?.name} はトレーニングをサボり、ネットサーフィンをしています！どうしますか？
+                    <TypewriterText text={`${monster?.name} はサボって遊んでいます！どうしますか？`} speed={35} />
                   </p>
                   <div className="space-y-3">
                     <button
@@ -1480,86 +1730,40 @@ export default function App() {
 
             {/* 1. SIMPLIFIED "日程" (TRAIN) PANEL: Left Side Training Commands */}
             {ranchSubScreen === "TRAIN" && monster && !isActionActive && (
-              <div className="absolute left-24 top-24 bottom-24 w-52 z-10 pointer-events-auto flex flex-col justify-between bg-[#2b241e]/90 border border-[#52453a] rounded-xl p-4 shadow-2xl animate-[fadeIn_0.3s_ease-out_forwards]">
+              <div className="absolute left-8 top-32 bottom-24 w-52 z-10 pointer-events-auto flex flex-col justify-between bg-[#2b241e]/90 border border-[#52453a] rounded-xl p-4 shadow-2xl animate-[fadeIn_0.3s_ease-out_forwards]">
                   
-                  {/* A. MAIN MENU */}
-                  {trainMenu === "MAIN" && (
-                    <div className="flex-1 flex flex-col justify-between">
-                      <div>
-                        <h4 className="text-[10px] font-bold text-[#dfb73c] tracking-widest uppercase mb-3 border-b border-[#52453a]/40 pb-1 flex items-center space-x-1">
-                          <span>📅 日程メニュー</span>
-                        </h4>
-                        <div className="space-y-2">
-                          {/* 仕事 */}
-                          <button
-                            onClick={() => { playConfirm(); setTrainMenu("WORK"); }}
-                            className="w-full py-2.5 bg-[#4c392c]/40 hover:bg-[#dfb73c]/5 border border-[#52453a]/60 hover:border-[#dfb73c] rounded-lg text-white font-mono text-[10.5px] font-bold text-center transition-all cursor-pointer active:translate-y-0.5"
-                          >
-                            💰 お仕事 (Earn G)
-                          </button>
-                          
-                          {/* 修行 */}
-                          <button
-                            onClick={() => { playConfirm(); setTrainMenu("TRAIN_SELECT"); }}
-                            className="w-full py-2.5 bg-[#4c392c]/40 hover:bg-[#dfb73c]/5 border border-[#52453a]/60 hover:border-[#dfb73c] rounded-lg text-white font-mono text-[10.5px] font-bold text-center transition-all cursor-pointer active:translate-y-0.5"
-                          >
-                            🏋️ 修行する (Train stats)
-                          </button>
-
-                          {/* 大会 */}
-                          <button
-                            disabled
-                            className="w-full py-2.5 bg-[#130d0a]/20 border border-[#52453a]/40 text-gray-500 rounded-lg font-mono text-[10.5px] font-bold text-center cursor-not-allowed"
-                          >
-                            🏆 公式大会 (準備中)
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* 休養 (Rest) at the bottom */}
-                      <div className="border-t border-[#52453a]/30 pt-3">
-                        <button
-                          onClick={handleRest}
-                          className="w-full py-2 bg-[#4a6b40]/60 border border-[#5b844f] hover:border-[#dfb73c] text-[#d6f0cd] rounded-lg font-mono text-[10px] font-bold flex flex-col justify-center items-center transition-all cursor-pointer active:translate-y-0.5 shadow-md"
-                        >
-                          <span>💤 休養する (Rest)</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
                   {/* B. WORK MENU */}
                   {trainMenu === "WORK" && (
                     <div className="flex-1 flex flex-col justify-between">
                       <div>
-                        <div className="flex justify-between items-center border-b border-[#52453a]/40 pb-1 mb-3">
-                          <h4 className="text-[10px] font-bold text-[#dfb73c] tracking-widest uppercase flex items-center space-x-1">
+                        <div className="flex justify-between items-center border-b border-[#52453a]/40 pb-1.5 mb-3.5">
+                          <h4 className="text-xs font-black text-[#dfb73c] tracking-widest uppercase flex items-center space-x-1">
                             <span>💰 お仕事選択</span>
                           </h4>
                           <button
-                            onClick={() => { playCancel(); setTrainMenu("MAIN"); }}
-                            className="text-[9px] text-[#dfb73c] hover:underline cursor-pointer bg-transparent border-0 font-bold"
+                            onClick={() => { playCancel(); changeRanchSubScreen(null); }}
+                            className="text-xs text-[#dfb73c] hover:underline cursor-pointer bg-transparent border-0 font-bold"
                           >
                             戻る
                           </button>
                         </div>
                         
-                        <div className="space-y-2.5">
+                        <div className="space-y-3">
                           {[
-                            { id: "MONITOR", name: "🖥️ サーバー監視", desc: "疲労+10 / ストレス+5", reward: "+80G", type: "MONITOR" },
-                            { id: "DEBUG_HELP", name: "🐛 デバッグ手伝い", desc: "疲労+18 / ストレス+10", reward: "+150G", type: "DEBUG_HELP" },
-                            { id: "OUTSOURCE", name: "📝 受託開発", desc: "疲労+32 / ストレス+20", reward: "+320G", type: "OUTSOURCE" },
+                            { id: "MONITOR", name: "🖥️ 畑見張り", desc: "疲労+10 / ストレス+5", reward: "+80G", type: "MONITOR" },
+                            { id: "DEBUG_HELP", name: "📦 荷物運び", desc: "疲労+18 / ストレス+10", reward: "+150G", type: "DEBUG_HELP" },
+                            { id: "OUTSOURCE", name: "⛏️ 鉱石採掘", desc: "疲労+32 / ストレス+20", reward: "+320G", type: "OUTSOURCE" },
                           ].map((work) => (
                             <button
                               key={work.id}
                               onClick={() => handleWork(work.type as any)}
-                              className="w-full p-2 bg-[#130d0a]/40 border border-[#52453a]/40 hover:border-[#dfb73c] hover:bg-[#dfb73c]/5 rounded-lg text-white font-mono text-left transition-all cursor-pointer active:translate-y-0.5 flex flex-col"
+                              className="w-full p-2.5 bg-[#130d0a]/50 border border-[#52453a]/60 hover:border-[#dfb73c] hover:bg-[#dfb73c]/5 rounded-lg text-white font-mono text-left transition-all cursor-pointer active:translate-y-0.5 flex flex-col"
                             >
                               <div className="flex justify-between items-center w-full">
-                                <span className="font-bold text-[10px]">{work.name}</span>
-                                <span className="text-[9.5px] text-yellow-400 font-extrabold">{work.reward}</span>
+                                <span className="font-extrabold text-[12.5px]">{work.name}</span>
+                                <span className="text-[12.5px] text-yellow-400 font-black">{work.reward}</span>
                               </div>
-                              <span className="text-[7.5px] text-gray-400 mt-0.5">{work.desc}</span>
+                              <span className="text-[10px] text-gray-400 mt-1 font-bold">{work.desc}</span>
                             </button>
                           ))}
                         </div>
@@ -1571,47 +1775,47 @@ export default function App() {
                   {trainMenu === "TRAIN_SELECT" && (
                     <div className="flex-1 flex flex-col justify-between">
                       <div>
-                        <div className="flex justify-between items-center border-b border-[#52453a]/40 pb-1 mb-3">
-                          <h4 className="text-[10px] font-bold text-[#dfb73c] tracking-widest uppercase flex items-center space-x-1">
+                        <div className="flex justify-between items-center border-b border-[#52453a]/40 pb-1.5 mb-3.5">
+                          <h4 className="text-xs font-black text-[#dfb73c] tracking-widest uppercase flex items-center space-x-1">
                             <span>🏋️ 修行選択</span>
                           </h4>
                           <button
-                            onClick={() => { playCancel(); setTrainMenu("MAIN"); }}
-                            className="text-[9px] text-[#dfb73c] hover:underline cursor-pointer bg-transparent border-0 font-bold"
+                            onClick={() => { playCancel(); changeRanchSubScreen(null); }}
+                            className="text-xs text-[#dfb73c] hover:underline cursor-pointer bg-transparent border-0 font-bold"
                           >
                             戻る
                           </button>
                         </div>
 
-                        <div className="space-y-2">
-                          <div className="text-[8px] text-gray-500 font-bold uppercase font-mono tracking-wider">軽修行</div>
-                          <div className="grid grid-cols-2 gap-1.5">
+                        <div className="space-y-3">
+                          <div className="text-[10px] text-gray-400 font-black uppercase font-mono tracking-widest">軽修行</div>
+                          <div className="grid grid-cols-2 gap-2">
                             {[
-                              { id: "STUDY", name: "学問", effects: "INT+ / POW-", type: "STUDY" },
-                              { id: "BUILD", name: "ビルド", effects: "DEF+ / SPD-", type: "BUILD" },
-                              { id: "DEBUG", name: "デバッグ", effects: "ACC+ / LIF-", type: "DEBUG" },
-                              { id: "REFACTOR", name: "リファクタ", effects: "SPD+ / DEF-", type: "REFACTOR" }
+                              { id: "STUDY", name: "読書", effects: "賢さ+ / ちから-", type: "STUDY" },
+                              { id: "BUILD", name: "岩崩し", effects: "丈夫さ+ / 回避-", type: "BUILD" },
+                              { id: "DEBUG", name: "的当て", effects: "命中+ / ライフ-", type: "DEBUG" },
+                              { id: "REFACTOR", name: "反復横跳び", effects: "回避+ / 丈夫さ-", type: "REFACTOR" }
                             ].map((cmd) => (
                               <button
                                 key={cmd.id}
                                 onClick={() => handleTrain(cmd.type as any)}
-                                className="py-2.5 bg-[#130d0a]/40 border border-[#52453a]/40 hover:border-[#dfb73c] hover:bg-[#dfb73c]/5 rounded-lg text-white font-mono text-[9px] text-center flex flex-col justify-center items-center transition-all cursor-pointer active:translate-y-0.5"
+                                className="py-3 bg-[#130d0a]/50 border border-[#52453a]/60 hover:border-[#dfb73c] hover:bg-[#dfb73c]/5 rounded-lg text-white font-mono text-center flex flex-col justify-center items-center transition-all cursor-pointer active:translate-y-0.5"
                               >
-                                <span className="font-bold text-[10px]">{cmd.name}</span>
+                                <span className="font-extrabold text-[12.5px]">{cmd.name}</span>
                               </button>
                             ))}
                           </div>
 
-                          <div className="text-[8px] text-gray-500 font-bold uppercase font-mono tracking-wider pt-2">重修行</div>
-                          <div className="space-y-1.5">
+                          <div className="text-[10px] text-gray-400 font-black uppercase font-mono tracking-widest pt-2">重修行</div>
+                          <div className="space-y-2">
                             {[
-                              { id: "HACKATHON", name: "🔥 ハッカソン (300G)", type: "HACKATHON" },
-                              { id: "DEPLOY", name: "🚀 デプロイ (300G)", type: "DEPLOY" }
+                              { id: "HACKATHON", name: "🔥 遺跡探検 (300G)", type: "HACKATHON" },
+                              { id: "DEPLOY", name: "🌊 滝行 (300G)", type: "DEPLOY" }
                             ].map((cmd) => (
                               <button
                                 key={cmd.id}
                                 onClick={() => handleTrain(cmd.type as any)}
-                                className="w-full py-2 bg-red-950/20 hover:bg-red-900/40 border border-red-800/60 hover:border-red-500 rounded-lg text-[#f6ece2] font-mono text-[9.5px] font-bold text-center transition-all cursor-pointer active:translate-y-0.5"
+                                className="w-full py-2.5 bg-red-950/30 hover:bg-red-900/40 border border-red-800/60 hover:border-red-500 rounded-lg text-[#f6ece2] font-mono text-[12px] font-black text-center transition-all cursor-pointer active:translate-y-0.5 animate-pulse"
                               >
                                 {cmd.name}
                               </button>
@@ -1628,11 +1832,11 @@ export default function App() {
             {/* 2. SIMPLIFIED "アイテム" (ITEM) PANEL: Right Side Feeding Care */}
             {ranchSubScreen === "ITEM" && monster && !isActionActive && (
               <div className="absolute right-24 top-24 bottom-24 w-52 z-10 pointer-events-auto flex flex-col justify-start bg-[#2b241e]/90 border border-[#52453a] rounded-xl p-4 shadow-2xl animate-[fadeIn_0.3s_ease-out_forwards]">
-                  <h4 className="text-[10px] font-bold text-[#dfb73c] tracking-widest uppercase mb-3 border-b border-[#52453a]/40 pb-1">
+                  <h4 className="text-xs font-black text-[#dfb73c] tracking-widest uppercase mb-3 border-b border-[#52453a]/40 pb-1.5">
                     🍵 差し入れケア
                   </h4>
                   
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     {[
                       { id: "COFFEE", name: "☕ コーヒー (80G)", bg: "bg-[#130d0a]/80 border-[#52453a]/40 hover:border-[#dfb73c]" },
                       { id: "ENERGY_DRINK", name: "⚡ エナドリ (150G)", bg: "bg-[#20293a]/40 border-[#3b4e70]/50 hover:border-[#dfb73c]" },
@@ -1642,11 +1846,244 @@ export default function App() {
                       <button
                         key={fd.id}
                         onClick={() => handleFeed(fd.id as any)}
-                        className={`w-full py-2.5 px-3 ${fd.bg} border rounded-lg flex justify-between items-center text-white transition-all text-[9.5px] font-bold cursor-pointer active:translate-y-0.5`}
+                        className={`w-full py-3 px-3 ${fd.bg} border rounded-lg flex justify-between items-center text-white transition-all text-xs font-extrabold cursor-pointer active:translate-y-0.5`}
                       >
                         <span>{fd.name}</span>
                       </button>
                     ))}
+                </div>
+              </div>
+            )}
+
+            {/* Radial Item Bag Menu in Bottom Right corner */}
+            {ranchSubScreen === null && monster && !isActionActive && !thrownItem && (
+              <div className="absolute bottom-8 right-8 z-30 pointer-events-auto flex items-center justify-center select-none font-mono">
+                <div className="relative w-14 h-14">
+                  {/* Radial Items Popup */}
+                  {[
+                    { id: "COFFEE", name: "☕", key: "COFFEE", label: "コーヒー", dx: -15, dy: -84 },
+                    { id: "ENERGY_DRINK", name: "⚡", key: "ENERGY_DRINK", label: "エナドリ", dx: -49, dy: -70 },
+                    { id: "PIZZA", name: "🍕", key: "PIZZA", label: "ピザ", dx: -74, dy: -42 },
+                    { id: "BANANA", name: "🍌", key: "BANANA", label: "バナナ", dx: -85, dy: -7 }
+                  ].map((item) => {
+                    const count = inventory[item.key] || 0;
+                    const hasItem = count > 0;
+                    const isSelected = selectedItemToThrow === item.key;
+                    return (
+                      <button
+                        key={item.id}
+                        disabled={!hasItem}
+                        onClick={() => handleSelectItemToThrow(item.key as any)}
+                        style={{
+                          transform: isBagOpen
+                            ? `translate(${item.dx}px, ${item.dy}px) scale(1)`
+                            : "translate(0px, 0px) scale(0)",
+                          opacity: isBagOpen ? 1 : 0,
+                          pointerEvents: isBagOpen ? "auto" : "none"
+                        }}
+                        className={`absolute left-0 top-0 w-11 h-11 rounded-full border-2 font-bold transition-all duration-300 ease-out flex flex-col justify-center items-center cursor-pointer shadow-lg ${
+                          isSelected
+                            ? "bg-[#dfb73c] border-white text-black scale-110 shadow-[0_0_12px_rgba(255,255,255,0.8)]"
+                            : hasItem
+                              ? "bg-[#2b241e] border-[#dfb73c]/60 text-white hover:border-[#dfb73c] hover:bg-[#dfb73c]/10 hover:scale-105 active:scale-95"
+                              : "bg-[#2b241e]/20 border-gray-600/20 text-gray-500 cursor-not-allowed opacity-40"
+                        }`}
+                        title={`${item.label} を投げる選択 (所持: ${count})`}
+                      >
+                        <span className="text-lg leading-none">{item.name}</span>
+                        <span className="text-[7.5px] mt-0.5 leading-none bg-black/40 px-1 rounded-sm text-[#dfb73c]">
+                          x{count}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {/* Main Floating Bag Toggle Button or Cancel Button if Aiming */}
+                  {selectedItemToThrow ? (
+                    <button
+                      onClick={() => { playCancel(); setSelectedItemToThrow(null); setActionMessage(""); }}
+                      className="w-14 h-14 rounded-full border-2 border-red-500 bg-red-950 text-white shadow-2xl flex items-center justify-center cursor-pointer hover:scale-105 active:scale-90 transition-all animate-[pulse_1.5s_infinite]"
+                      title="投擲キャンセル"
+                    >
+                      <span className="text-xl select-none leading-none">✖</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => { if (!isMuted) audio.playBag(); setIsBagOpen(!isBagOpen); }}
+                      className={`w-14 h-14 rounded-full border-2 shadow-2xl flex items-center justify-center cursor-pointer transition-all duration-300 active:scale-90 ${
+                        isBagOpen
+                          ? "bg-[#dfb73c] border-white text-[#1d1611] rotate-45"
+                          : "bg-[#2b241e]/95 border-[#52453a] hover:border-[#dfb73c] text-white hover:scale-105"
+                      }`}
+                      title={isBagOpen ? "カバンを閉じる" : "カバンを開く"}
+                    >
+                      <span className="text-2xl select-none leading-none">
+                        {isBagOpen ? "✖" : "🎒"}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* 2.2. SHOP SCREEN (ショップ画面) */}
+            {ranchSubScreen === "SHOP" && (
+              <div className="absolute inset-0 z-20 pointer-events-none select-none flex flex-col justify-center items-center p-8 animate-[fadeIn_0.3s_ease-out_forwards]">
+                {/* Main Wooden Shop Panel */}
+                <div className="w-[540px] bg-[#2b241e]/95 border-2 border-gray-400 p-1.5 shadow-2xl pointer-events-auto select-none font-mono text-white rounded-2xl">
+                  <div className="border border-white/20 p-5 rounded-xl bg-black/55 flex flex-col space-y-4">
+                    
+                    {/* Header: Shop Keeper Info & Balance */}
+                    <div className="flex justify-between items-center border-b border-[#52453a]/60 pb-3">
+                      <div className="flex items-center space-x-3 text-left">
+                        <div className="w-12 h-12 animate-[bounce_2s_infinite] shrink-0">
+                          <img src="/user.png" alt="Shopkeeper" className="w-full h-full object-contain filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.5)]" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-black text-[#dfb73c] tracking-widest uppercase">ショップ・コルト</h3>
+                          <p className="text-xs text-gray-200 mt-0.5 font-bold">育成に役立つ差し入れをどうぞ！</p>
+                        </div>
+                      </div>
+                      
+                      <div className="text-right bg-black/40 border border-[#52453a]/40 px-3 py-1 rounded-lg">
+                        <span className="text-[10px] text-gray-400 font-bold block uppercase tracking-wider leading-none">所持金</span>
+                        <span className="text-lg font-black text-yellow-400 leading-none block mt-1.5">{gold} G</span>
+                      </div>
+                    </div>
+
+                    {/* Body: Left List / Right Description (2-Columns Layout) */}
+                    <div className="grid grid-cols-5 gap-4.5 min-h-[220px]">
+                      
+                      {/* Left Column: Items List (Col Span 2) */}
+                      <div className="col-span-2 flex flex-col space-y-2 overflow-y-auto pr-1">
+                        {[
+                          { key: "COFFEE", name: "☕ コーヒー", price: 80 },
+                          { key: "ENERGY_DRINK", name: "⚡ エナドリ", price: 150 },
+                          { key: "PIZZA", name: "🍕 ピザ", price: 250 },
+                          { key: "BANANA", name: "🍌 バナナ", price: 100 }
+                        ].map((item) => {
+                          const isSelected = selectedShopItem === item.key;
+                          return (
+                            <button
+                              key={item.key}
+                              onClick={() => { playSelect(); setSelectedShopItem(item.key as any); }}
+                              className={`w-full p-3 rounded-lg border text-left transition-all cursor-pointer flex justify-between items-center ${
+                                isSelected
+                                  ? "bg-[#dfb73c]/15 border-[#dfb73c] text-white shadow-md scale-[1.02]"
+                                  : "bg-[#130d0a]/60 border-[#52453a]/40 text-gray-300 hover:border-[#dfb73c]/50 hover:bg-[#130d0a]/80"
+                              }`}
+                            >
+                              <span className="text-[13.5px] font-black">{item.name}</span>
+                              <span className="text-xs font-mono font-bold text-yellow-500">{item.price}G</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Right Column: Detailed Description (Col Span 3) */}
+                      <div className="col-span-3 bg-[#130d0a]/85 border border-[#52453a]/50 rounded-lg p-3.5 flex flex-col justify-between">
+                        {/* Item Details */}
+                        {(() => {
+                          const itemDetails = {
+                            COFFEE: {
+                              emoji: "☕",
+                              name: "コーヒー",
+                              price: 80,
+                              desc: "厳選した挽きたてのホットコーヒー。飲むとリフレッシュして頭がスッキリします。",
+                              effects: [
+                                "🔋 疲労度: -8 回復",
+                                "💢 ストレス: -8 低減",
+                                "⚖️ 体重: -1 kg (微小軽量化)"
+                              ]
+                            },
+                            ENERGY_DRINK: {
+                              emoji: "⚡",
+                              name: "エナジードリンク",
+                              price: 150,
+                              desc: "カフェインとタウリンがたっぷり詰まった特製ドリンク。疲労を吹き飛ばしますが、少しイライラしやすくなります。",
+                              effects: [
+                                "🔋 疲労度: -35 大幅回復",
+                                "💢 ストレス: +18 増加"
+                              ]
+                            },
+                            PIZZA: {
+                              emoji: "🍕",
+                              name: "ピザ",
+                              price: 250,
+                              desc: "チーズたっぷりの極厚ピザ。モンスターに大人気のごちそうですが、カロリーが高いため太りやすくなります。",
+                              effects: [
+                                "🔋 疲労度: -15 回復",
+                                "💢 ストレス: -20 大幅低減",
+                                "⚖️ 体重: +5 kg (増量)"
+                              ]
+                            },
+                            BANANA: {
+                              emoji: "🍌",
+                              name: "バナナ",
+                              price: 100,
+                              desc: "栄養満点でおいしい完熟バナナ。皮を剥く楽しみも含めてモンスターに喜ばれ、プレイヤーとの信頼関係が深まります。",
+                              effects: [
+                                "❤️ 忠誠度: +10 上昇",
+                                "🔋 疲労度: -5 回復"
+                              ]
+                            }
+                          }[selectedShopItem];
+
+                          const count = inventory[selectedShopItem] || 0;
+
+                          return (
+                            <>
+                              <div className="text-left space-y-2.5">
+                                <div className="flex items-center space-x-2 border-b border-[#52453a]/40 pb-1.5">
+                                  <span className="text-2xl">{itemDetails.emoji}</span>
+                                  <div className="flex-1">
+                                    <h4 className="text-sm font-black text-white">{itemDetails.name}</h4>
+                                    <p className="text-[10.5px] text-[#dfb73c] font-mono leading-none mt-0.5 font-bold">価格: {itemDetails.price} G / 所持数: {count}個</p>
+                                  </div>
+                                </div>
+                                <p className="text-[12px] text-gray-200 leading-relaxed font-bold">
+                                  {itemDetails.desc}
+                                </p>
+                                <div className="space-y-1 bg-black/40 p-2.5 rounded border border-[#52453a]/30">
+                                  <div className="text-[9.5px] text-gray-500 font-bold uppercase tracking-wider">効果一覧:</div>
+                                  {itemDetails.effects.map((eff, i) => (
+                                    <div key={i} className="text-[11px] text-[#dfb73c] font-mono font-black">{eff}</div>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <button
+                                onClick={() => handleBuyItem(selectedShopItem)}
+                                disabled={gold < itemDetails.price}
+                                className={`w-full py-2 mt-2.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                                  gold >= itemDetails.price
+                                    ? "bg-gradient-to-r from-[#dfb73c] to-[#caa031] text-[#1d1611] hover:scale-[1.02] active:scale-95 shadow-md shadow-yellow-950/20"
+                                    : "bg-gray-800/40 text-gray-500 border border-gray-700/20 cursor-not-allowed"
+                                }`}
+                              >
+                                {gold >= itemDetails.price ? "このアイテムを購入する" : "資金が不足しています"}
+                              </button>
+                            </>
+                          );
+                        })()}
+                      </div>
+
+                    </div>
+
+                    {/* Footer Return Button */}
+                    <div className="flex justify-between items-center border-t border-[#52453a]/60 pt-3">
+                      <div className="text-[8px] text-gray-500 font-bold uppercase tracking-wider">
+                        カバン中身: ☕x{inventory.COFFEE} ⚡x{inventory.ENERGY_DRINK} 🍕x{inventory.PIZZA} 🍌x{inventory.BANANA}
+                      </div>
+                      <button
+                        onClick={() => { playCancel(); changeRanchSubScreen(null); }}
+                        className="px-4 py-1.5 bg-[#4c392c]/50 hover:bg-[#dfb73c]/10 border border-[#52453a] hover:border-[#dfb73c] text-white rounded-lg text-xs font-bold transition-all cursor-pointer active:translate-y-0.5"
+                      >
+                        ◀ 店を出る
+                      </button>
+                    </div>
+
+                  </div>
                 </div>
               </div>
             )}
@@ -2437,6 +2874,23 @@ export default function App() {
               メニューを閉じる
             </button>
           </div>
+        </div>
+      )}
+
+      {selectedItemToThrow && (
+        <div 
+          className="fixed pointer-events-none z-50 text-4xl select-none animate-[bounce_0.6s_infinite_alternate]"
+          style={{ 
+            left: mousePos.x, 
+            top: mousePos.y,
+            transform: "translate(-20%, -80%) rotate(15deg)",
+            filter: "drop-shadow(0 4px 8px rgba(0,0,0,0.6))"
+          }}
+        >
+          {selectedItemToThrow === "COFFEE" && "☕"}
+          {selectedItemToThrow === "ENERGY_DRINK" && "⚡"}
+          {selectedItemToThrow === "PIZZA" && "🍕"}
+          {selectedItemToThrow === "BANANA" && "🍌"}
         </div>
       )}
 
