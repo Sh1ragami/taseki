@@ -1171,7 +1171,7 @@ export default function App() {
   return (
     <div className="flex flex-col h-screen max-h-screen overflow-hidden text-[#fbf7f0] select-none relative bg-black">
       
-      {/* Background Image Layer with custom filters for contrast reduction */}
+      {/* Background Image Layer */}
       <div 
         className="absolute inset-0 bg-cover bg-center bg-no-repeat transition-all duration-500 z-0"
         style={{ 
@@ -1181,10 +1181,7 @@ export default function App() {
               : (ranchSubScreen === "TOWN" ? "/map.jpg" : 
                 (ranchSubScreen === "SHRINE" ? "/spawn.jpg" : 
                 (ranchSubScreen === "SHOP" ? "/shop.jpg" : "/background.jpg")))
-          })`,
-          filter: (ranchSubScreen === "TOWN" || ranchSubScreen === "SHRINE" || (ranchSubScreen === "TRAIN" && trainMenu === "TRAIN_SELECT") || ranchSubScreen === "SHOP")
-            ? "none"
-            : "saturate(0.55) brightness(0.68) sepia(0.25) contrast(0.95)"
+          })`
         }}
       />
       {/* Main Game Screen */}
