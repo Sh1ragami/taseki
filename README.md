@@ -3,7 +3,7 @@
 ## canva
 https://canva.link/7kyeytxn9zkrw1e
 
-##　プロトペディア
+## プロトペディア
 https://protopedia.net/prototype/private/3978a78e-77f9-4993-bd0a-cde837649c0d
 
 東流生
