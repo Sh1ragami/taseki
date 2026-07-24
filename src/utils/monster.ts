@@ -39,6 +39,9 @@ export interface Monster {
   eyeType: number;
   bodyType: string;
   
+  // Model Path (GLB 3D model)
+  modelPath: string;
+  
   // Metadata
   stars: number;
   forks: number;
@@ -230,6 +233,40 @@ const LANGUAGE_MAP: Record<string, LanguageSpecs> = {
   Assembly: { species: "レトロアイボール (Retro Eyeball)", bodyType: "Slime", primaryColor: "#6e4a7e", secondaryColor: "#00ff00" }
 };
 
+// Language map to 3D GLB Models in public/models/
+const LANGUAGE_MODEL_MAP: Record<string, string> = {
+  TypeScript: "/models/model_01.glb",
+  JavaScript: "/models/model_02.glb",
+  Python: "/models/model_03.glb",
+  "C++": "/models/model_04.glb",
+  C: "/models/model_04.glb",
+  "C#": "/models/model_04.glb",
+  Java: "/models/model_05.glb",
+  Kotlin: "/models/model_05.glb",
+  Scala: "/models/model_05.glb",
+  Go: "/models/model_06.glb",
+  Rust: "/models/model_06.glb",
+  HTML: "/models/model_07.glb",
+  CSS: "/models/model_07.glb",
+  Vue: "/models/model_07.glb",
+  Svelte: "/models/model_07.glb",
+  Ruby: "/models/model_08.glb",
+  PHP: "/models/model_08.glb",
+  Elixir: "/models/model_08.glb",
+  Shell: "/models/model_09.glb",
+  Assembly: "/models/model_09.glb",
+};
+
+export function getModelPathForLanguage(lang: string): string {
+  if (lang && LANGUAGE_MODEL_MAP[lang]) {
+    return LANGUAGE_MODEL_MAP[lang];
+  }
+  const hash = Math.abs(hashCode(lang || "Unknown"));
+  const modelIndex = (hash % 9) + 1;
+  const pad = modelIndex < 10 ? `0${modelIndex}` : `${modelIndex}`;
+  return `/models/model_${pad}.glb`;
+}
+
 const DEFAULT_SPECS: LanguageSpecs = {
   species: "データオーブ (Data Orb)",
   bodyType: "Slime",
@@ -366,6 +403,7 @@ export function generateMonster(repo: {
     secondaryColor: specs.secondaryColor,
     eyeType,
     bodyType: specs.bodyType,
+    modelPath: getModelPathForLanguage(lang),
     stars,
     forks,
     size

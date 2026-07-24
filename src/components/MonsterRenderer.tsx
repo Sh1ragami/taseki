@@ -1,10 +1,12 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { Monster } from "../utils/monster";
+import { getModelPathForLanguage } from "../utils/monster";
 
 interface MonsterRendererProps {
   monster: Monster;
-  animationState: "idle" | "work" | "sleep" | "dead";
+  animationState: "idle" | "work" | "sleep" | "dead" | "still";
   size?: number; // Visual size in pixels
   isSummonMode?: boolean;
   offsetX?: number; // X offset in 3D space
@@ -81,6 +83,8 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     const ox = offsetX || 0;
     if (isSummonMode) {
       camera.position.set(-ox, 70, 160); // High and far start position
+    } else if (size && size >= 500) {
+      camera.position.set(-ox, 28, 70);
     } else if (size) {
       camera.position.set(-ox, 48, 105);
     } else {
@@ -92,6 +96,9 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.35;
     container.appendChild(renderer.domElement);
 
     const handleResize = () => {
@@ -111,17 +118,28 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     }
 
     // --- 2. Lighting ---
-    // High-intensity light for summon mode, otherwise sunny day light
-    const ambientLight = new THREE.AmbientLight(0xfffaed, isSummonMode ? 0.3 : 0.65);
+    // Bright ambient light to prevent pitch-black shadows
+    const ambientLight = new THREE.AmbientLight(0xffffff, isSummonMode ? 0.9 : 1.8);
     scene.add(ambientLight);
 
-    const dirLight = new THREE.DirectionalLight(0xfff4db, isSummonMode ? 0.5 : 1.3);
-    dirLight.position.set(25, 65, 35);
+    // Hemisphere light for soft sky & ground ambient gradient
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, isSummonMode ? 0.6 : 1.3);
+    hemiLight.position.set(0, 50, 0);
+    scene.add(hemiLight);
+
+    // Main directional sunlight for ground shadow casting
+    const dirLight = new THREE.DirectionalLight(0xfff8ea, isSummonMode ? 1.2 : 2.5);
+    dirLight.position.set(30, 80, 50);
     dirLight.castShadow = true;
-    dirLight.shadow.mapSize.width = 512;
-    dirLight.shadow.mapSize.height = 512;
-    dirLight.shadow.bias = -0.001;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.bias = -0.0005;
     scene.add(dirLight);
+
+    // Front fill light to illuminate front faces clearly
+    const fillLight = new THREE.DirectionalLight(0xffffff, isSummonMode ? 0.6 : 1.4);
+    fillLight.position.set(-20, 40, 60);
+    scene.add(fillLight);
 
     // --- 3. Platform Stage ---
     const stageGroup = new THREE.Group();
@@ -153,7 +171,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
       stageGroup.add(pedestal);
     }
 
-    // --- 4. Voxel Monster ---
+    // --- 4. 3D GLB Monster Model Loading ---
     const monsterGroup = new THREE.Group();
     scene.add(monsterGroup);
 
@@ -162,52 +180,106 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
       monsterGroup.scale.set(0.001, 0.001, 0.001);
     }
 
-    const grid = monster.pixelGrid;
-    const voxelSize = 2.6;
-    const thickness = 3.5;
-    const boxGeom = new THREE.BoxGeometry(voxelSize, voxelSize, thickness);
-
-    const startX = -((12 * voxelSize) / 2) + voxelSize / 2;
-    const startY = (12 * voxelSize) - voxelSize / 2; 
-
+    let mixer: THREE.AnimationMixer | null = null;
     const voxels: THREE.Mesh[] = [];
     const voxelInitialPositions: THREE.Vector3[] = [];
     const materialsCache: { [color: string]: THREE.MeshPhongMaterial } = {};
 
-    for (let r = 0; r < 12; r++) {
-      for (let c = 0; c < 12; c++) {
-        const color = grid[r][c];
-        if (color !== "transparent") {
-          let voxelColor = color;
-          
-          if (animationState === "dead") {
-            if (color === "#000000") voxelColor = "#1c1c1c";
-            else if (color === monster.primaryColor) voxelColor = "#666666";
-            else voxelColor = "#aaaaaa";
-          }
+    const modelPath = monster.modelPath || getModelPathForLanguage(monster.language);
+    const loader = new GLTFLoader();
 
-          if (!materialsCache[voxelColor]) {
-            materialsCache[voxelColor] = new THREE.MeshPhongMaterial({
-              color: new THREE.Color(voxelColor),
-              shininess: 25,
-              flatShading: true
-            });
-          }
+    loader.load(
+      modelPath,
+      (gltf) => {
+        const model = gltf.scene;
 
-          const mesh = new THREE.Mesh(boxGeom, materialsCache[voxelColor]);
-          mesh.position.set(
-            startX + c * voxelSize,
-            startY - r * voxelSize + 3.0,
-            0
-          );
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
-          monsterGroup.add(mesh);
-          voxels.push(mesh);
-          voxelInitialPositions.push(mesh.position.clone());
+        // Calculate bounding box and scale to standard height (~22 units)
+        const box = new THREE.Box3().setFromObject(model);
+        const sizeVec = new THREE.Vector3();
+        box.getSize(sizeVec);
+        const maxDim = Math.max(sizeVec.x, sizeVec.y, sizeVec.z);
+
+        const targetSize = 22;
+        const scaleFactor = maxDim > 0 ? targetSize / maxDim : 1;
+        model.scale.setScalar(scaleFactor);
+
+        // Center model and position sit directly on ground (y = 0)
+        const center = new THREE.Vector3();
+        box.getCenter(center);
+        model.position.x = -center.x * scaleFactor;
+        model.position.y = -box.min.y * scaleFactor;
+        model.position.z = -center.z * scaleFactor;
+
+        // Enable shadow map casting & optimize material brightness
+        model.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) {
+            const mesh = child as THREE.Mesh;
+            mesh.castShadow = true;
+            mesh.receiveShadow = false; // Prevent dark self-shadowing on the model
+
+            if (mesh.material) {
+              const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+              materials.forEach((mat) => {
+                if ("roughness" in mat && typeof (mat as any).roughness === "number") {
+                  (mat as any).roughness = Math.min((mat as any).roughness, 0.5);
+                }
+                if ("metalness" in mat && typeof (mat as any).metalness === "number") {
+                  (mat as any).metalness = Math.min((mat as any).metalness, 0.2);
+                }
+              });
+            }
+          }
+        });
+
+        // Setup GLTF animation clips if available
+        if (gltf.animations && gltf.animations.length > 0) {
+          mixer = new THREE.AnimationMixer(model);
+          const action = mixer.clipAction(gltf.animations[0]);
+          action.play();
+        }
+
+        monsterGroup.add(model);
+      },
+      undefined,
+      (err) => {
+        console.warn(`Failed to load GLB model at ${modelPath}, fallback to voxel representation`, err);
+        // Fallback: build voxel model if 3D GLB load fails
+        const grid = monster.pixelGrid;
+        const voxelSize = 2.6;
+        const thickness = 3.5;
+        const boxGeom = new THREE.BoxGeometry(voxelSize, voxelSize, thickness);
+        const startX = -((12 * voxelSize) / 2) + voxelSize / 2;
+        const startY = (12 * voxelSize) - voxelSize / 2; 
+
+        for (let r = 0; r < 12; r++) {
+          for (let c = 0; c < 12; c++) {
+            const color = grid[r][c];
+            if (color !== "transparent") {
+              let voxelColor = color;
+              if (animationState === "dead") {
+                if (color === "#000000") voxelColor = "#1c1c1c";
+                else if (color === monster.primaryColor) voxelColor = "#666666";
+                else voxelColor = "#aaaaaa";
+              }
+              if (!materialsCache[voxelColor]) {
+                materialsCache[voxelColor] = new THREE.MeshPhongMaterial({
+                  color: new THREE.Color(voxelColor),
+                  shininess: 25,
+                  flatShading: true
+                });
+              }
+              const mesh = new THREE.Mesh(boxGeom, materialsCache[voxelColor]);
+              mesh.position.set(startX + c * voxelSize, startY - r * voxelSize + 3.0, 0);
+              mesh.castShadow = true;
+              mesh.receiveShadow = true;
+              monsterGroup.add(mesh);
+              voxels.push(mesh);
+              voxelInitialPositions.push(mesh.position.clone());
+            }
+          }
         }
       }
-    }
+    );
 
     camera.lookAt(-ox, 16, 0);
 
@@ -281,8 +353,22 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
       BANANA: "🍌"
     };
 
-    const monsterPos = new THREE.Vector3(0, 0, 0);
-    const targetPos = new THREE.Vector3(0, 0, 0);
+    // Helper to clamp movement coordinates to the bottom 1/3 ground area with realistic depth perspective
+    const clampToWalkArea = (x: number, z: number) => {
+      const minZ = -10; // Horizon limit (top boundary of the bottom 1/3 ground area)
+      const maxZ = 24;  // Near limit (bottom edge of screen)
+      const clampedZ = Math.max(minZ, Math.min(maxZ, z));
+      
+      const t = (clampedZ - minZ) / (maxZ - minZ); // 0 (far) to 1 (near)
+      const maxAbsX = 22 + t * 13; // 22 at horizon, 35 near camera
+      const clampedX = Math.max(-maxAbsX, Math.min(maxAbsX, x));
+      
+      return { x: clampedX, z: clampedZ };
+    };
+
+    const initialPos = clampToWalkArea(0, 6);
+    const monsterPos = new THREE.Vector3(initialPos.x, 0, initialPos.z);
+    const targetPos = new THREE.Vector3(initialPos.x, 0, initialPos.z);
     let walkState: "idle" | "walk" | "joy" = "idle";
     let stateTimer = 30; // Wait 0.5s before initial walking
     let walkAnimTime = 0;
@@ -349,8 +435,9 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
 
       if (intersects.length > 0) {
         const point = intersects[0].point;
-        const targetX = Math.max(-55, Math.min(55, point.x));
-        const targetZ = Math.max(-55, Math.min(55, point.z));
+        const clamped = clampToWalkArea(point.x, point.z);
+        const targetX = clamped.x;
+        const targetZ = clamped.z;
 
         if (onThrowExecuteRef.current) {
           onThrowExecuteRef.current({ x: targetX, z: targetZ });
@@ -395,6 +482,10 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     const animate = () => {
       frameId = requestAnimationFrame(animate);
       time++;
+
+      if (mixer && animationStateRef.current !== "still") {
+        mixer.update(0.016);
+      }
 
       // Update throw sprite physics
       if (throwSprite) {
@@ -551,10 +642,12 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         if (stateTimer <= 0) {
           if (walkState === "idle") {
             walkState = "walk";
-            // Set random destination within radius 35
-            const r = 15 + Math.random() * 20;
-            const a = Math.random() * Math.PI * 2;
-            targetPos.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+            // Pick random destination within bottom 1/3 walk area with perspective clamping
+            const randZ = -10 + Math.random() * 34; // -10 to 24
+            const t = (randZ - (-10)) / 34;
+            const maxAbsX = 22 + t * 13;
+            const randX = (Math.random() * 2 - 1) * maxAbsX;
+            targetPos.set(randX, 0, randZ);
             stateTimer = 120 + Math.floor(Math.random() * 180); // walk 2~5s
           } else {
             walkState = "idle";
@@ -603,6 +696,11 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
           // Slowly face front (0 rads) or maintain stand angle with light breathing oscillation
           monsterGroup.rotation.y += (Math.sin(time * 0.01) * 0.04 - monsterGroup.rotation.y) * 0.02;
         }
+
+        // Always clamp monster position to walk area
+        const clampedMonster = clampToWalkArea(monsterPos.x, monsterPos.z);
+        monsterPos.x = clampedMonster.x;
+        monsterPos.z = clampedMonster.z;
 
         monsterGroup.position.x = monsterPos.x;
         monsterGroup.position.z = monsterPos.z;
@@ -663,7 +761,6 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
       container.removeChild(renderer.domElement);
       renderer.dispose();
       
-      boxGeom.dispose();
       groundGeom.dispose();
       if (cylinderGeom) cylinderGeom.dispose();
       Object.values(materialsCache).forEach(m => m.dispose());
