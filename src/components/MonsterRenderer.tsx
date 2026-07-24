@@ -6,7 +6,7 @@ import { getModelPathForLanguage } from "../utils/monster";
 
 interface MonsterRendererProps {
   monster: Monster;
-  animationState: "idle" | "work" | "sleep" | "dead";
+  animationState: "idle" | "work" | "sleep" | "dead" | "still";
   size?: number; // Visual size in pixels
   isSummonMode?: boolean;
   offsetX?: number; // X offset in 3D space
@@ -83,6 +83,8 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     const ox = offsetX || 0;
     if (isSummonMode) {
       camera.position.set(-ox, 70, 160); // High and far start position
+    } else if (size && size >= 500) {
+      camera.position.set(-ox, 28, 70);
     } else if (size) {
       camera.position.set(-ox, 48, 105);
     } else {
@@ -481,7 +483,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
       frameId = requestAnimationFrame(animate);
       time++;
 
-      if (mixer) {
+      if (mixer && animationStateRef.current !== "still") {
         mixer.update(0.016);
       }
 
