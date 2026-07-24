@@ -54,20 +54,20 @@ class AudioSynth {
   }
 
   public playSelect() {
-    this.playTone(880, 0.05, "square", 0.08);
+    this.playTone(880, 0.05, "square", 0.025);
   }
 
   public playConfirm() {
-    this.playTone(660, 0.08, "square", 0.08);
+    this.playTone(660, 0.08, "square", 0.025);
     setTimeout(() => {
-      this.playTone(880, 0.12, "square", 0.08);
+      this.playTone(880, 0.12, "square", 0.025);
     }, 80);
   }
 
   public playCancel() {
-    this.playTone(440, 0.08, "square", 0.08);
+    this.playTone(440, 0.08, "square", 0.025);
     setTimeout(() => {
-      this.playTone(330, 0.15, "square", 0.08);
+      this.playTone(330, 0.15, "square", 0.025);
     }, 80);
   }
 
@@ -79,7 +79,7 @@ class AudioSynth {
     let time = 0;
     for (let i = 0; i < 4; i++) {
       setTimeout(() => {
-        this.playTone(1500 - i * 300, 0.15, "sawtooth", 0.05, 100);
+        this.playTone(1500 - i * 300, 0.15, "sawtooth", 0.02, 100);
       }, time);
       time += 150;
     }
@@ -89,7 +89,7 @@ class AudioSynth {
       const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
       notes.forEach((freq, idx) => {
         setTimeout(() => {
-          this.playTone(freq, 0.25, "triangle", 0.1);
+          this.playTone(freq, 0.25, "triangle", 0.035);
         }, idx * 100);
       });
     }, 600);
@@ -100,7 +100,7 @@ class AudioSynth {
     let time = 0;
     for (let i = 0; i < 3; i++) {
       setTimeout(() => {
-        this.playTone(300 + Math.random() * 200, 0.08, "triangle", 0.15);
+        this.playTone(300 + Math.random() * 200, 0.08, "triangle", 0.035);
       }, time);
       time += 100;
     }
@@ -110,16 +110,16 @@ class AudioSynth {
     let time = 0;
     for (let i = 0; i < 5; i++) {
       setTimeout(() => {
-        this.playTone(200 + i * 150, 0.06, "sawtooth", 0.08);
+        this.playTone(200 + i * 150, 0.06, "sawtooth", 0.025);
       }, time);
       time += 80;
     }
   }
 
   public playRest() {
-    this.playTone(220, 0.2, "sine", 0.15, 330);
+    this.playTone(220, 0.2, "sine", 0.035, 330);
     setTimeout(() => {
-      this.playTone(330, 0.3, "sine", 0.15, 440);
+      this.playTone(330, 0.3, "sine", 0.035, 440);
     }, 200);
   }
 
@@ -128,76 +128,76 @@ class AudioSynth {
     const notes = [523.25, 587.33, 659.25, 698.46, 783.99, 880.00, 987.77, 1046.50];
     notes.forEach((note, idx) => {
       setTimeout(() => {
-        this.playTone(note, 0.12, "square", 0.08);
+        this.playTone(note, 0.12, "square", 0.025);
       }, idx * 60);
     });
   }
 
   public playError() {
-    this.playTone(150, 0.3, "sawtooth", 0.15);
+    this.playTone(150, 0.3, "sawtooth", 0.04);
   }
 
   public playCoin() {
-    this.playTone(987.77, 0.08, "square", 0.05); // B5
+    this.playTone(987.77, 0.08, "square", 0.02); // B5
     setTimeout(() => {
-      this.playTone(1318.51, 0.22, "square", 0.05); // E6
+      this.playTone(1318.51, 0.22, "square", 0.02); // E6
     }, 60);
   }
 
   public playTextChar() {
     // Soft, chirpy triangle wave around 300Hz-345Hz for text typing talk
-    this.playTone(300 + Math.random() * 45, 0.025, "triangle", 0.05);
+    this.playTone(300 + Math.random() * 45, 0.025, "triangle", 0.015);
   }
 
   public playMonsterJoy() {
     // Cute high-pitched chiptune sound ("Kyuu-in! ✨")
-    this.playTone(523.25, 0.05, "triangle", 0.08); // C5
+    this.playTone(523.25, 0.05, "triangle", 0.03); // C5
     setTimeout(() => {
-      this.playTone(783.99, 0.05, "triangle", 0.08); // G5
+      this.playTone(783.99, 0.05, "triangle", 0.03); // G5
     }, 40);
     setTimeout(() => {
-      this.playTone(1046.50, 0.15, "triangle", 0.08, 1318.51); // C6 -> E6 (slide)
+      this.playTone(1046.50, 0.15, "triangle", 0.03, 1318.51); // C6 -> E6 (slide)
     }, 80);
   }
 
   public playMonsterSad() {
     // Shonbori down-pitch sound ("Kyuuu... 😢")
-    this.playTone(330, 0.12, "sine", 0.09, 220); // E4 -> A3
+    this.playTone(330, 0.12, "sine", 0.03, 220); // E4 -> A3
     setTimeout(() => {
-      this.playTone(220, 0.20, "sine", 0.07, 165); // A3 -> E3
+      this.playTone(220, 0.20, "sine", 0.025, 165); // A3 -> E3
     }, 100);
   }
 
   public playBag() {
-    this.playTone(330, 0.08, "triangle", 0.08);
+    this.playTone(330, 0.08, "triangle", 0.025);
     setTimeout(() => {
-      this.playTone(440, 0.12, "triangle", 0.08);
+      this.playTone(440, 0.12, "triangle", 0.025);
     }, 50);
   }
 
   public playThrow() {
-    this.playTone(260, 0.18, "sine", 0.08, 660);
+    this.playTone(260, 0.18, "sine", 0.025, 660);
   }
 
   public playEat() {
-    this.playTone(600, 0.04, "triangle", 0.15);
+    this.playTone(600, 0.04, "triangle", 0.04);
     setTimeout(() => {
-      this.playTone(450, 0.04, "triangle", 0.15);
+      this.playTone(450, 0.04, "triangle", 0.04);
     }, 50);
     setTimeout(() => {
-      this.playTone(700, 0.07, "triangle", 0.12);
+      this.playTone(700, 0.07, "triangle", 0.03);
     }, 100);
   }
 
   public playScold() {
-    this.playTone(220, 0.16, "sawtooth", 0.10, 110);
+    this.playTone(220, 0.16, "sawtooth", 0.035, 110);
   }
 
   public playPraise() {
     const notes = [659.25, 783.99, 987.77, 1318.51];
     notes.forEach((freq, idx) => {
       setTimeout(() => {
-        this.playTone(freq, 0.12, "sine", 0.06);
+        this.playTone(freq, 0.12, "sine", 0.02);
       }, idx * 50);
     });
   }
@@ -207,7 +207,7 @@ class AudioSynth {
     const arpeggio = [523.25, 659.25, 783.99, 659.25, 783.99, 1046.50];
     arpeggio.forEach((note, idx) => {
       setTimeout(() => {
-        this.playTone(note, 0.15, "square", 0.08);
+        this.playTone(note, 0.15, "square", 0.025);
       }, idx * 120);
     });
   }
