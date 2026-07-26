@@ -1,9 +1,10 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { RefreshCw, ShieldAlert } from "lucide-react";
 import { audio } from "./utils/audio";
 import { generateMonster, getMockRepositories } from "./utils/monster";
 import type { Monster, MonsterStats } from "./utils/monster";
 import { MonsterRenderer } from "./components/MonsterRenderer";
+import { invoke } from "@tauri-apps/api/core";
 
 const TitleLogo: React.FC = () => {
   const [gifSrc, setGifSrc] = useState(() => `/title.gif?t=${Date.now()}`);
@@ -70,7 +71,7 @@ const GithubIcon = () => (
   </svg>
 );
 
-type Screen = "TITLE" | "AUTH" | "SUMMON" | "RANCH" | "RETIRED" | "DEAD" | "HOF" | "HELP";
+type Screen = "TITLE" | "AUTH" | "SUMMON" | "RANCH" | "RETIRED" | "DEAD" | "HOF" | "HELP" | "DEV";
 
 interface SaveSlotData {
   slotId: number;
@@ -231,7 +232,15 @@ function generateMockPulls(owner: string, repo: string) {
 export default function App() {
   // Game screens
   const [screen, setScreen] = useState<Screen>("TITLE");
+
+  const summonTimeoutsRef = useRef<any[]>([]);
+  const clearSummonTimeouts = () => {
+    summonTimeoutsRef.current.forEach((t) => clearTimeout(t));
+    summonTimeoutsRef.current = [];
+  };
   const [isTransitioning, setIsTransitioning] = useState(false);
+  const [summonConfirmRepo, setSummonConfirmRepo] = useState<any | null>(null);
+  const [summonConfirmMonster, setSummonConfirmMonster] = useState<Monster | null>(null);
 
   const changeScreen = (nextScreen: Screen) => {
     const isPreGame = (screen === "TITLE" && nextScreen === "AUTH") || (screen === "AUTH" && nextScreen === "TITLE");
@@ -282,6 +291,11 @@ export default function App() {
   const [isLoadingRepos, setIsLoadingRepos] = useState(false);
   const [repoError, setRepoError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [githubPat, setGithubPat] = useState("");
+  const [localRepoPath, setLocalRepoPath] = useState("");
+  const [localRepos, setLocalRepos] = useState<any[]>([]);
+  const [isScanningLocal, setIsScanningLocal] = useState(false);
+  const [summonSourceTab, setSummonSourceTab] = useState<"LOCAL" | "GITHUB" | "DEMO">("LOCAL");
 
   // Multi Save Slot State
   const [currentSlotId, setCurrentSlotId] = useState<number>(1);
@@ -381,6 +395,65 @@ export default function App() {
   const [isActionActive, setIsActionActive] = useState(false);
   const [actionMessage, setActionMessage] = useState("");
 
+  useEffect(() => {
+    const loadAllSlots = async () => {
+      const slots: Record<number, SaveSlotData | null> = { 1: null, 2: null, 3: null };
+      for (const id of [1, 2, 3]) {
+        try {
+          const data = await invoke<string>("load_game", { slot: id });
+          if (data && data.trim()) {
+            slots[id] = JSON.parse(data);
+          }
+        } catch (e) {
+          console.log(`Slot ${id} is empty or failed to load`, e);
+        }
+      }
+      setSaveSlots(slots);
+    };
+
+    loadAllSlots();
+
+    const savedHof = localStorage.getItem("mf_hof");
+    if (savedHof) {
+      try {
+        setHallOfFame(JSON.parse(savedHof));
+      } catch (e) {
+        console.error("Failed to load Hall of Fame", e);
+      }
+    }
+
+    const activeSlotIdStr = localStorage.getItem("mf_active_slot_id");
+    if (activeSlotIdStr) {
+      const activeId = parseInt(activeSlotIdStr, 10);
+      if (activeId >= 1 && activeId <= 3) {
+        setCurrentSlotId(activeId);
+      }
+    }
+
+    return () => {
+      clearSummonTimeouts();
+    };
+  }, []);
+
+  const startNewGameInSlot = (slotId: number | null) => {
+    const targetSlot = slotId || selectedSlotForNewGame || 1;
+    setCurrentSlotId(targetSlot);
+    localStorage.setItem("mf_active_slot_id", String(targetSlot));
+    setMonster(null);
+    setCurrentWeek(1);
+    setCurrentMonth(1);
+    setCurrentYear(1001);
+    setLogs(["[SYSTEM] 新しいゲームを開始しました。神殿でモンスターを召喚してください。"]);
+    setGold(2000);
+    setInventory({ COFFEE: 1, ENERGY_DRINK: 0, PIZZA: 0, BANANA: 0 });
+    setUsedIssueNumbers([]);
+    setUsedCommitShas([]);
+    setUsedPullNumbers([]);
+    setSelectedSlotForNewGame(null);
+    changeScreen("RANCH");
+    changeRanchSubScreen("SHRINE");
+  };
+
   // Slack-off / Scold prompt overlay
   const [slackOffEvent, setSlackOffEvent] = useState<{
     type: string;
@@ -405,132 +478,6 @@ export default function App() {
   const playConfirm = () => { if (!isMuted) audio.playConfirm(); };
   const playCancel = () => { if (!isMuted) audio.playCancel(); };
 
-  useEffect(() => {
-    if (token || accessToken) {
-      setToken((prev) => prev);
-    }
-    const savedHof = localStorage.getItem("mf_hof");
-    if (savedHof) {
-      try {
-        setHallOfFame(JSON.parse(savedHof));
-      } catch (e) {
-        console.error("Failed to load Hall of Fame", e);
-      }
-    }
-
-    // Read 3 Save Slots
-    const slots: Record<number, SaveSlotData | null> = { 1: null, 2: null, 3: null };
-    
-    // Migration for legacy single game
-    const legacyGame = localStorage.getItem("mf_active_game");
-    if (legacyGame) {
-      try {
-        const parsed = JSON.parse(legacyGame);
-        slots[1] = { slotId: 1, updatedAt: new Date().toLocaleDateString("ja-JP"), ...parsed };
-        localStorage.setItem("mf_save_slot_1", JSON.stringify(slots[1]));
-        localStorage.removeItem("mf_active_game");
-      } catch (e) {}
-    }
-
-    [1, 2, 3].forEach((id) => {
-      const data = localStorage.getItem(`mf_save_slot_${id}`);
-      if (data) {
-        try {
-          slots[id] = JSON.parse(data);
-        } catch (e) {}
-      }
-    });
-
-    setSaveSlots(slots);
-
-    const activeSlotIdStr = localStorage.getItem("mf_active_slot_id");
-    if (activeSlotIdStr) {
-      const activeId = parseInt(activeSlotIdStr, 10);
-      if (activeId >= 1 && activeId <= 3) {
-        setCurrentSlotId(activeId);
-      }
-    }
-
-    // Check url parameters for GitHub OAuth
-    const urlParams = new URLSearchParams(window.location.search);
-    const code = urlParams.get("code");
-
-    if (code) {
-      const exchangeToken = async () => {
-        setIsExchangingCode(true);
-        changeScreen("AUTH");
-        setRepoError("GitHubで認証処理中...");
-        
-        const storedClientId = import.meta.env.VITE_GITHUB_CLIENT_ID || localStorage.getItem("github_client_id") || "";
-        const storedClientSecret = import.meta.env.VITE_GITHUB_CLIENT_SECRET || localStorage.getItem("github_client_secret") || "";
-
-        if (!storedClientId || !storedClientSecret) {
-          setRepoError("Client ID または Client Secret が .env ファイルに設定されていません。");
-          setIsExchangingCode(false);
-          if (!isMuted) audio.playError();
-          return;
-        }
-
-        try {
-          const res = await fetch("/github-oauth/login/oauth/access_token", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Accept": "application/json"
-            },
-            body: JSON.stringify({
-              client_id: storedClientId,
-              client_secret: storedClientSecret,
-              code: code,
-              redirect_uri: window.location.origin
-            })
-          });
-
-          const data = await res.json();
-          if (data.access_token) {
-            localStorage.setItem("github_access_token", data.access_token);
-            setAccessToken(data.access_token);
-            setRepoError("");
-            window.history.replaceState({}, document.title, window.location.pathname);
-            await fetchGithubUserData(data.access_token, true);
-          } else {
-            setRepoError("アクセストークンの取得に失敗しました。");
-            if (!isMuted) audio.playError();
-          }
-        } catch (err) {
-          console.error(err);
-          setRepoError("認証サーバーとの接続エラーが発生しました。");
-          if (!isMuted) audio.playError();
-        } finally {
-          setIsExchangingCode(false);
-        }
-      };
-
-      exchangeToken();
-    } else if (accessToken) {
-      // Background load GitHub user data on startup WITHOUT forcing navigation to RANCH screen
-      fetchGithubUserData(accessToken, false);
-    }
-  }, []);
-
-  const startNewGameInSlot = (slotId: number | null) => {
-    const targetSlot = slotId || selectedSlotForNewGame || 1;
-    setCurrentSlotId(targetSlot);
-    localStorage.setItem("mf_active_slot_id", String(targetSlot));
-    setMonster(null);
-    setCurrentWeek(1);
-    setCurrentMonth(1);
-    setCurrentYear(1001);
-    setLogs(["[SYSTEM] 新しいゲームを開始しました。神殿でモンスターを召喚してください。"]);
-    setGold(2000);
-    setInventory({ COFFEE: 1, ENERGY_DRINK: 0, PIZZA: 0, BANANA: 0 });
-    setUsedIssueNumbers([]);
-    setUsedCommitShas([]);
-    setUsedPullNumbers([]);
-    setSelectedSlotForNewGame(null);
-    changeScreen("RANCH");
-    changeRanchSubScreen("SHRINE");
-  };
 
   const loadSlotAndPlay = (slotId: number) => {
     playConfirm();
@@ -570,7 +517,7 @@ export default function App() {
     }
   };
 
-  const handleDeleteSlot = (slotId: number, e: React.MouseEvent) => {
+  const handleDeleteSlot = async (slotId: number, e: React.MouseEvent) => {
     e.stopPropagation();
     const slot = saveSlots[slotId];
     if (!slot || !slot.monster) return;
@@ -578,10 +525,14 @@ export default function App() {
     if (!confirmDelete) return;
 
     playCancel();
-    localStorage.removeItem(`mf_save_slot_${slotId}`);
-    setSaveSlots((prev) => ({ ...prev, [slotId]: null }));
-    if (currentSlotId === slotId && monster) {
-      setMonster(null);
+    try {
+      await invoke("save_game", { slot: slotId, data: "" });
+      setSaveSlots((prev) => ({ ...prev, [slotId]: null }));
+      if (currentSlotId === slotId && monster) {
+        setMonster(null);
+      }
+    } catch (err) {
+      console.error("Failed to delete slot", err);
     }
   };
 
@@ -591,22 +542,34 @@ export default function App() {
 
   const startReconstructSequence = () => {
     playConfirm();
+    clearSummonTimeouts();
     changeSummonStep("SPAWNING");
     if (!isMuted) {
       audio.playSummon();
       audio.startSummonBgm();
     }
 
-    setTimeout(() => {
+    const t1 = setTimeout(() => {
       setSummonStep("ANNOUNCE_MONSTER");
       
-      setTimeout(() => {
+      const t2 = setTimeout(() => {
         if (!isMuted) {
           audio.stopSummonBgm();
         }
         changeSummonStep("AFTER_TALK");
       }, 2200);
+      summonTimeoutsRef.current.push(t2);
     }, 5200);
+    summonTimeoutsRef.current.push(t1);
+  };
+
+  const handleSkipSummon = () => {
+    playConfirm();
+    clearSummonTimeouts();
+    if (!isMuted) {
+      audio.stopSummonBgm();
+    }
+    changeSummonStep("AFTER_TALK");
   };
 
   const transitionToNamingPrompt = () => {
@@ -703,21 +666,113 @@ export default function App() {
     }
   };
 
-  const handleGithubOAuthLogin = () => {
-    const cid = import.meta.env.VITE_GITHUB_CLIENT_ID || localStorage.getItem("github_client_id") || "";
-    const csec = import.meta.env.VITE_GITHUB_CLIENT_SECRET || localStorage.getItem("github_client_secret") || "";
-
-    if (!cid || !csec) {
-      setRepoError("Client ID または Client Secret が .env ファイルに設定されていません。");
-      if (!isMuted) audio.playError();
-      return;
-    }
-
+  const fetchReposWithPat = async () => {
+    if (!githubPat) return;
+    setIsLoadingRepos(true);
+    setRepoError("");
     playConfirm();
+    try {
+      const res = await fetch("https://api.github.com/user/repos?per_page=100&sort=updated", {
+        headers: {
+          Authorization: `Bearer ${githubPat}`,
+          Accept: "application/vnd.github.v3+json"
+        }
+      });
+      if (!res.ok) {
+        throw new Error("GitHubトークンが無効であるか、接続に失敗しました。");
+      }
+      const data = await res.json();
+      setRepos(data);
+      setAccessToken(githubPat);
+      localStorage.setItem("github_access_token", githubPat);
+      
+      startNewGameInSlot(selectedSlotForNewGame);
+      changeScreen("RANCH");
+      changeRanchSubScreen("SHRINE");
+    } catch (e) {
+      setRepoError(String(e));
+      if (!isMuted) audio.playError();
+    } finally {
+      setIsLoadingRepos(false);
+    }
+  };
 
-    const scope = "repo,read:user";
-    const redirectUri = window.location.origin;
-    window.location.href = `https://github.com/login/oauth/authorize?client_id=${cid.trim()}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${scope}`;
+  const summonFromLocalRepo = async () => {
+    if (!localRepoPath) return;
+    setIsLoadingRepos(true);
+    setRepoError("");
+    playConfirm();
+    try {
+      const info = await invoke<any>("get_local_repo_info", { path: localRepoPath });
+      setRepos([info]);
+      startNewGameInSlot(selectedSlotForNewGame);
+      changeScreen("RANCH");
+      changeRanchSubScreen("SHRINE");
+    } catch (e) {
+      setRepoError(String(e));
+      if (!isMuted) audio.playError();
+    } finally {
+      setIsLoadingRepos(false);
+    }
+  };
+
+  const scanLocalRepos = async () => {
+    setIsScanningLocal(true);
+    setRepoError("");
+    try {
+      const list = await invoke<any[]>("find_local_repos");
+      setLocalRepos(list);
+    } catch (e) {
+      console.error("Failed to scan local repos", e);
+      setRepoError("ローカルリポジトリの自動検索に失敗しました。");
+    } finally {
+      setIsScanningLocal(false);
+    }
+  };
+
+  const summonFromLocalRepoPath = async (repoPath: string) => {
+    setIsLoadingRepos(true);
+    setRepoError("");
+    playConfirm();
+    try {
+      const info = await invoke<any>("get_local_repo_info", { path: repoPath });
+      info.owner = { login: "local" };
+      info.name = repoPath;
+      const previewMonster = generateMonster(info);
+      setSummonConfirmRepo(info);
+      setSummonConfirmMonster(previewMonster);
+    } catch (e) {
+      setRepoError(String(e));
+      if (!isMuted) audio.playError();
+    } finally {
+      setIsLoadingRepos(false);
+    }
+  };
+
+  const fetchGithubReposInShrine = async (patString: string) => {
+    setIsLoadingRepos(true);
+    setRepoError("");
+    playConfirm();
+    try {
+      const res = await fetch("https://api.github.com/user/repos?per_page=100&sort=updated", {
+        headers: {
+          Authorization: `Bearer ${patString}`,
+          Accept: "application/vnd.github.v3+json"
+        }
+      });
+      if (!res.ok) {
+        throw new Error("GitHubトークンが無効であるか、接続に失敗しました。");
+      }
+      const data = await res.json();
+      setRepos(data);
+      setAccessToken(patString);
+      localStorage.setItem("github_access_token", patString);
+    } catch (e) {
+      setRepoError(String(e));
+      if (!isMuted) audio.playError();
+    } finally {
+      setIsLoadingRepos(false);
+    }
   };
 
   const useOfflineCartridges = () => {
@@ -735,6 +790,8 @@ export default function App() {
     setSummonName("");
     setSummonStep("BEFORE_TALK");
     changeScreen("SUMMON");
+    // Immediately start the summon animation sequence
+    startReconstructSequence();
     
     setInventory({ COFFEE: 1, ENERGY_DRINK: 0, PIZZA: 0, BANANA: 0 });
     setThrownItem(null);
@@ -924,7 +981,7 @@ export default function App() {
     saveGame(updatedMonster, nextWeek, nextMonth, nextYear, updatedLogs, gold, nextInventory);
   };
 
-  const saveGame = (
+  const saveGame = async (
     currentMonster: Monster | null,
     w = currentWeek,
     m = currentMonth,
@@ -937,33 +994,92 @@ export default function App() {
     currentUsedPulls = usedPullNumbers,
     targetSlot = currentSlotId
   ) => {
-    if (currentMonster === null) {
-      localStorage.removeItem(`mf_save_slot_${targetSlot}`);
-      setSaveSlots((prev) => ({ ...prev, [targetSlot]: null }));
-    } else {
-      const slotData: SaveSlotData = {
-        slotId: targetSlot,
-        updatedAt: new Date().toLocaleDateString("ja-JP"),
-        monster: currentMonster,
-        week: w,
-        month: m,
-        year: y,
-        logs: currentLogs,
-        gold: currentGold,
-        inventory: currentInventory,
-        usedIssueNumbers: currentUsedIssues,
-        usedCommitShas: currentUsedCommits,
-        usedPullNumbers: currentUsedPulls
-      };
-      localStorage.setItem(`mf_save_slot_${targetSlot}`, JSON.stringify(slotData));
-      setSaveSlots((prev) => ({ ...prev, [targetSlot]: slotData }));
+    try {
+      if (currentMonster === null) {
+        await invoke("save_game", { slot: targetSlot, data: "" });
+        setSaveSlots((prev) => ({ ...prev, [targetSlot]: null }));
+      } else {
+        const slotData: SaveSlotData = {
+          slotId: targetSlot,
+          updatedAt: new Date().toLocaleDateString("ja-JP"),
+          monster: currentMonster,
+          week: w,
+          month: m,
+          year: y,
+          logs: currentLogs,
+          gold: currentGold,
+          inventory: currentInventory,
+          usedIssueNumbers: currentUsedIssues,
+          usedCommitShas: currentUsedCommits,
+          usedPullNumbers: currentUsedPulls
+        };
+        await invoke("save_game", { slot: targetSlot, data: JSON.stringify(slotData) });
+        setSaveSlots((prev) => ({ ...prev, [targetSlot]: slotData }));
+      }
+    } catch (e) {
+      console.error("Failed to save game through Tauri", e);
     }
   };
 
   const fetchRepoDataForMonster = async (owner: string, repo: string) => {
     if (!owner || !repo) return;
     setIsLoadingRepoData(true);
+    setRepoError("");
 
+    if (owner === "local" || (owner === "anonymous" && (repo.startsWith("/") || repo.includes("/")))) {
+      // Local Repository Mode: Invoke Rust backend
+      try {
+        const path = repo; // For local summons, repo stores the full path
+        const commits = await invoke<any[]>("get_local_commits", { path });
+        const todos = await invoke<any[]>("get_local_todos", { path });
+        const prs = await invoke<any[]>("get_local_prs", { path });
+
+        // Map todos to fit the Issue format
+        const mappedIssues = todos.map(t => ({
+          number: t.number,
+          title: t.title,
+          body: t.body,
+          html_url: "#"
+        }));
+
+        // Map prs to fit the Pull Request format
+        const mappedPulls = prs.map(p => ({
+          number: p.number,
+          title: p.title,
+          user: { login: p.author },
+          additions: p.additions,
+          deletions: p.deletions,
+          changed_files: p.changed_files
+        }));
+
+        // Map commits to fit the Commit format
+        const mappedCommits = commits.map(c => ({
+          sha: c.hash,
+          commit: {
+            message: c.message,
+            author: { name: c.author, date: c.date }
+          },
+          insertions: c.insertions,
+          deletions: c.deletions,
+          files_changed: c.files_changed
+        }));
+
+        setRepoIssues(mappedIssues);
+        setRepoCommits(mappedCommits);
+        setRepoPulls(mappedPulls);
+      } catch (e) {
+        console.error("Failed to load local repo data", e);
+        setRepoError("ローカルリポジトリの開発履歴を取得できませんでした。");
+        setRepoIssues([]);
+        setRepoCommits([]);
+        setRepoPulls([]);
+      } finally {
+        setIsLoadingRepoData(false);
+      }
+      return;
+    }
+
+    // GitHub Remote Mode
     const headers: Record<string, string> = {
       Accept: "application/vnd.github.v3+json"
     };
@@ -975,36 +1091,42 @@ export default function App() {
     try {
       // 1. Fetch Issues
       const issuesRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/issues?state=open&per_page=30`, { headers });
+      let pureIssues = [];
       if (issuesRes.ok) {
         const issuesData = await issuesRes.json();
-        const pureIssues = issuesData.filter((item: any) => !item.pull_request);
-        setRepoIssues(pureIssues.length > 0 ? pureIssues : generateMockIssues(owner, repo));
-      } else {
-        setRepoIssues(generateMockIssues(owner, repo));
+        pureIssues = issuesData.filter((item: any) => !item.pull_request);
       }
 
       // 2. Fetch Commits
       const commitsRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/commits?per_page=30`, { headers });
+      let commitsData = [];
       if (commitsRes.ok) {
-        const commitsData = await commitsRes.json();
-        setRepoCommits(commitsData.length > 0 ? commitsData : generateMockCommits(owner, repo));
-      } else {
-        setRepoCommits(generateMockCommits(owner, repo));
+        commitsData = await commitsRes.json();
       }
 
       // 3. Fetch Pull Requests
       const pullsRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls?state=all&per_page=30`, { headers });
+      let pullsData = [];
       if (pullsRes.ok) {
-        const pullsData = await pullsRes.json();
-        setRepoPulls(pullsData.length > 0 ? pullsData : generateMockPulls(owner, repo));
-      } else {
+        pullsData = await pullsRes.json();
+      }
+
+      const isDemo = owner === "demo" || owner === "mock" || owner === "anonymous";
+      if (isDemo && pureIssues.length === 0 && commitsData.length === 0) {
+        setRepoIssues(generateMockIssues(owner, repo));
+        setRepoCommits(generateMockCommits(owner, repo));
         setRepoPulls(generateMockPulls(owner, repo));
+      } else {
+        setRepoIssues(pureIssues);
+        setRepoCommits(commitsData);
+        setRepoPulls(pullsData);
       }
     } catch (e) {
-      console.warn("Failed to fetch repo data from GitHub, falling back to mock data:", e);
-      setRepoIssues(generateMockIssues(owner, repo));
-      setRepoCommits(generateMockCommits(owner, repo));
-      setRepoPulls(generateMockPulls(owner, repo));
+      console.warn("Failed to fetch repo data from GitHub", e);
+      setRepoError("GitHubからのデータ取得に失敗しました。");
+      setRepoIssues([]);
+      setRepoCommits([]);
+      setRepoPulls([]);
     } finally {
       setIsLoadingRepoData(false);
     }
@@ -1216,41 +1338,47 @@ export default function App() {
     const updated = { ...monster };
     let effText = "";
 
+    // Logarithmic scale multiplier based on actual code modifications (+/-)
+    const insertions = commitItem.insertions || 0;
+    const deletions = commitItem.deletions || 0;
+    const totalChanges = insertions + deletions;
+    const sizeMultiplier = 1.0 + Math.min(1.5, Math.log10(totalChanges + 1) * 0.3);
+
     if (lowerMsg.includes("fix") || lowerMsg.includes("bug")) {
-      const upAcc = 10 + Math.floor(Math.random() * 5);
-      const upDef = 6 + Math.floor(Math.random() * 4);
+      const upAcc = Math.round((10 + Math.floor(Math.random() * 5)) * sizeMultiplier);
+      const upDef = Math.round((6 + Math.floor(Math.random() * 4)) * sizeMultiplier);
       const downLif = 2 + Math.floor(Math.random() * 2);
       updated.stats.acc = Math.min(updated.maxStats.acc, updated.stats.acc + upAcc);
       updated.stats.def = Math.min(updated.maxStats.def, updated.stats.def + upDef);
       updated.stats.lif = Math.max(0, updated.stats.lif - downLif);
       effText = `命中+${upAcc} / 丈夫さ+${upDef} / ライフ-${downLif}`;
     } else if (lowerMsg.includes("feat") || lowerMsg.includes("add")) {
-      const upPow = 12 + Math.floor(Math.random() * 5);
-      const upInt = 6 + Math.floor(Math.random() * 4);
+      const upPow = Math.round((12 + Math.floor(Math.random() * 5)) * sizeMultiplier);
+      const upInt = Math.round((6 + Math.floor(Math.random() * 4)) * sizeMultiplier);
       const downDef = 2 + Math.floor(Math.random() * 2);
       updated.stats.pow = Math.min(updated.maxStats.pow, updated.stats.pow + upPow);
       updated.stats.int = Math.min(updated.maxStats.int, updated.stats.int + upInt);
       updated.stats.def = Math.max(0, updated.stats.def - downDef);
       effText = `ちから+${upPow} / かしこさ+${upInt} / 丈夫さ-${downDef}`;
     } else if (lowerMsg.includes("refactor") || lowerMsg.includes("clean")) {
-      const upSpd = 10 + Math.floor(Math.random() * 5);
-      const upInt = 6 + Math.floor(Math.random() * 4);
+      const upSpd = Math.round((10 + Math.floor(Math.random() * 5)) * sizeMultiplier);
+      const upInt = Math.round((6 + Math.floor(Math.random() * 4)) * sizeMultiplier);
       const downPow = 2 + Math.floor(Math.random() * 2);
       updated.stats.spd = Math.min(updated.maxStats.spd, updated.stats.spd + upSpd);
       updated.stats.int = Math.min(updated.maxStats.int, updated.stats.int + upInt);
       updated.stats.pow = Math.max(0, updated.stats.pow - downPow);
       effText = `回避+${upSpd} / かしこさ+${upInt} / ちから-${downPow}`;
     } else if (lowerMsg.includes("perf") || lowerMsg.includes("opt")) {
-      const upSpd = 12 + Math.floor(Math.random() * 5);
-      const upLif = 6 + Math.floor(Math.random() * 4);
+      const upSpd = Math.round((12 + Math.floor(Math.random() * 5)) * sizeMultiplier);
+      const upLif = Math.round((6 + Math.floor(Math.random() * 4)) * sizeMultiplier);
       const downInt = 2 + Math.floor(Math.random() * 2);
       updated.stats.spd = Math.min(updated.maxStats.spd, updated.stats.spd + upSpd);
       updated.stats.lif = Math.min(updated.maxStats.lif, updated.stats.lif + upLif);
       updated.stats.int = Math.max(0, updated.stats.int - downInt);
       effText = `回避+${upSpd} / ライフ+${upLif} / かしこさ-${downInt}`;
     } else {
-      const upInt = 9 + Math.floor(Math.random() * 5);
-      const upAcc = 6 + Math.floor(Math.random() * 4);
+      const upInt = Math.round((9 + Math.floor(Math.random() * 5)) * sizeMultiplier);
+      const upAcc = Math.round((6 + Math.floor(Math.random() * 4)) * sizeMultiplier);
       const downSpd = 2 + Math.floor(Math.random() * 2);
       updated.stats.int = Math.min(updated.maxStats.int, updated.stats.int + upInt);
       updated.stats.acc = Math.min(updated.maxStats.acc, updated.stats.acc + upAcc);
@@ -1267,7 +1395,8 @@ export default function App() {
 
     const shortSha = commitItem.sha ? commitItem.sha.slice(0, 7) : "commit";
     const shortMsg = commitMsg.split("\n")[0].slice(0, 24);
-    const msg = `【コミット修練: ${shortSha}】 「${shortMsg}」修練！ (${effText})`;
+    const bonusBadge = totalChanges > 0 ? ` (規模ボーナス: x${sizeMultiplier.toFixed(2)})` : "";
+    const msg = `⚡【修練】 commit: ${shortSha} 「${shortMsg}」で成長！${bonusBadge} (${effText})`;
     setActionMessage(msg);
 
     setTimeout(() => {
@@ -1321,9 +1450,16 @@ export default function App() {
     if (!isMuted) audio.playHardWork();
 
     const updated = { ...monster };
-    const upInt = 18 + Math.floor(Math.random() * 8);
-    const upPow = 15 + Math.floor(Math.random() * 8);
-    const upLif = 12 + Math.floor(Math.random() * 6);
+
+    // Logarithmic scale multiplier based on actual PR additions/deletions
+    const additions = pullItem.additions || 0;
+    const prDeletions = pullItem.deletions || 0;
+    const totalPrChanges = additions + prDeletions;
+    const sizeMultiplier = 1.0 + Math.min(2.0, Math.log10(totalPrChanges + 1) * 0.4);
+
+    const upInt = Math.round((18 + Math.floor(Math.random() * 8)) * sizeMultiplier);
+    const upPow = Math.round((15 + Math.floor(Math.random() * 8)) * sizeMultiplier);
+    const upLif = Math.round((12 + Math.floor(Math.random() * 6)) * sizeMultiplier);
     const downSpd = 5 + Math.floor(Math.random() * 3);
 
     updated.stats.int = Math.min(updated.maxStats.int, updated.stats.int + upInt);
@@ -1716,15 +1852,12 @@ export default function App() {
               </button>
             </div>
 
-            {/* Main 3D Models Row Array (Aligned horizontally, ultra-large models, NO text labels) */}
-            <div className="w-full max-w-7xl flex-1 flex flex-wrap items-center justify-center gap-6 md:gap-12 my-auto py-2">
-              
-              {/* Existing Save Data 3D Models */}
-              {[1, 2, 3]
-                .filter((id) => saveSlots[id] && saveSlots[id]?.monster)
-                .map((slotId) => {
-                  const slot = saveSlots[slotId]!;
-                  const monster = slot.monster!;
+            {/* Main 3D Models Row Array (Aligned horizontally, neat card containers) */}
+            <div className="w-full max-w-6xl flex-1 flex flex-col md:flex-row items-center justify-center gap-6 md:gap-8 my-auto py-4 px-4">
+              {[1, 2, 3].map((slotId) => {
+                const slot = saveSlots[slotId];
+                if (slot && slot.monster) {
+                  const monster = slot.monster;
                   return (
                     <div
                       key={slotId}
@@ -1732,59 +1865,90 @@ export default function App() {
                         playSelect();
                         setSelectedSlotDetail(slotId);
                       }}
-                      className="group relative flex flex-col items-center justify-center cursor-pointer p-2"
+                      className="group relative w-full md:w-[280px] bg-[#10141f]/90 border border-gray-700/60 hover:border-amber-400/80 rounded-2xl p-4 flex flex-col items-center justify-between cursor-pointer transition-all duration-300 shadow-xl hover:shadow-[0_0_20px_rgba(251,191,36,0.15)] hover:scale-[1.02]"
                     >
-                      {/* Hover Floating Prompt Banner (Positioned close above model head) */}
-                      <div className="opacity-0 group-hover:opacity-100 transition-opacity duration-300 absolute top-12 md:top-20 z-30 bg-gradient-to-r from-amber-400 to-yellow-500 text-black px-5 py-1.5 rounded-full font-black text-xs md:text-sm shadow-[0_4px_16px_rgba(0,0,0,0.9)] tracking-wider pointer-events-none whitespace-nowrap">
-                        ▶ クリックして詳細表示
+                      {/* Slot Header */}
+                      <div className="w-full flex justify-between items-center pb-2 border-b border-gray-800">
+                        <span className="text-[10px] font-bold text-amber-400 tracking-wider">
+                          SLOT 0{slotId}
+                        </span>
+                        <span className="text-[9px] text-gray-500 font-bold">
+                          {slot.updatedAt}
+                        </span>
                       </div>
 
-                      {/* Back Spotlight Glow Effect (Fitted tightly to model center) */}
-                      <div className="absolute inset-16 md:inset-28 m-auto bg-amber-400/20 group-hover:bg-amber-300/40 rounded-full blur-3xl transition-all duration-300 pointer-events-none" />
-
-                      {/* Ultra-Large Still 3D Monster Canvas Container */}
-                      <div className="relative z-10 w-[340px] h-[340px] md:w-[540px] md:h-[540px] flex items-center justify-center drop-shadow-[0_16px_32px_rgba(0,0,0,0.9)]">
+                      {/* 3D Model Renderer Container */}
+                      <div className="relative w-full h-[180px] md:h-[220px] flex items-center justify-center pointer-events-none mt-2 overflow-hidden rounded-xl bg-black/35 border border-gray-800/40">
+                        {/* Glow effect */}
+                        <div className="absolute w-24 h-24 bg-amber-400/10 group-hover:bg-amber-300/20 rounded-full blur-xl transition-all duration-300" />
                         <MonsterRenderer
                           monster={monster}
                           animationState="still"
-                          size={600}
+                          size={240}
                         />
                       </div>
 
-                      {/* Monster Name Plate (Always visible before selection) */}
-                      <div className="relative z-20 -mt-12 md:-mt-20 bg-black/80 border-2 border-amber-400/80 px-6 py-2 rounded-2xl shadow-2xl backdrop-blur-md group-hover:border-amber-300 group-hover:bg-black/95 transition-colors text-center">
-                        <div className="text-base md:text-xl font-black text-white truncate max-w-[220px] tracking-wider drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+                      {/* Info Section */}
+                      <div className="w-full mt-4 text-center">
+                        <h4 className="text-base font-black text-white group-hover:text-amber-300 transition-colors truncate">
                           {monster.name}
-                        </div>
+                        </h4>
+                        <p className="text-xs text-amber-400/80 font-semibold mt-0.5 truncate">
+                          {monster.species} (Grade {monster.grade})
+                        </p>
+                      </div>
+
+                      {/* Quick Stats/Progress */}
+                      <div className="w-full mt-3 pt-2.5 border-t border-gray-800 flex justify-between items-center text-[11px] text-gray-400 font-bold">
+                        <span>{slot.year}年{slot.month}月{slot.week}週</span>
+                        <span className="text-yellow-300">{slot.gold.toLocaleString()} G</span>
+                      </div>
+
+                      {/* Hover action prompt */}
+                      <div className="mt-3 w-full py-1.5 bg-amber-500/10 border border-amber-500/20 text-amber-300 text-center text-[10px] font-black tracking-widest rounded-lg opacity-80 group-hover:opacity-100 group-hover:bg-amber-500 group-hover:text-black group-hover:border-transparent transition-all">
+                        詳細 / プレイ開始
                       </div>
                     </div>
                   );
-                })}
+                } else {
+                  return (
+                    <div
+                      key={slotId}
+                      onClick={() => {
+                        playConfirm();
+                        startNewGameInSlot(slotId);
+                      }}
+                      className="group relative w-full md:w-[280px] h-[360px] md:h-[390px] bg-[#10141f]/40 border-2 border-dashed border-gray-800 hover:border-emerald-500/70 hover:bg-[#10141f]/75 rounded-2xl p-4 flex flex-col items-center justify-center cursor-pointer transition-all duration-300 shadow-lg hover:scale-[1.02]"
+                    >
+                      {/* Slot Header */}
+                      <div className="absolute top-4 left-4">
+                        <span className="text-[10px] font-bold text-gray-600 group-hover:text-emerald-500/80 tracking-wider">
+                          SLOT 0{slotId}
+                        </span>
+                      </div>
 
-              {/* ALWAYS PRESENT "+" BUTTON AT THE END OF THE ROW */}
-              <div
-                onClick={() => {
-                  playConfirm();
-                  const nextSlot = [1, 2, 3].find((id) => !saveSlots[id] || !saveSlots[id]?.monster) || 3;
-                  setSelectedSlotForNewGame(nextSlot);
-                }}
-                className="group relative flex flex-col items-center justify-center cursor-pointer p-2"
-              >
-                {/* Hover Floating Prompt Banner */}
-                <div className="opacity-0 group-hover:opacity-100 transition-opacity duration-300 absolute -top-8 z-30 bg-gradient-to-r from-emerald-400 to-green-500 text-black px-4 py-1 rounded-full font-black text-xs md:text-sm shadow-[0_4px_12px_rgba(0,0,0,0.9)] tracking-wider pointer-events-none whitespace-nowrap">
-                  ＋ 新規作成
-                </div>
+                      {/* Pulsing light behind */}
+                      <div className="absolute w-24 h-24 bg-emerald-500/5 group-hover:bg-emerald-500/15 rounded-full blur-xl transition-all duration-300" />
 
-                {/* Back Spotlight Glow Effect */}
-                <div className="absolute w-44 h-44 md:w-64 md:h-64 bg-emerald-400/15 group-hover:bg-emerald-300/30 rounded-full blur-2xl transition-all duration-300" />
+                      {/* Plus icon circle */}
+                      <div className="w-16 h-16 md:w-20 md:h-20 rounded-full border-2 border-dashed border-gray-700 group-hover:border-emerald-400 group-hover:bg-emerald-950/30 flex items-center justify-center transition-all duration-300 shadow-inner">
+                        <span className="text-3xl md:text-4xl font-extrabold text-gray-600 group-hover:text-emerald-400 transition-colors">
+                          ＋
+                        </span>
+                      </div>
 
-                {/* Compact & Clean 3D Plus Icon Circle */}
-                <div className="relative z-10 w-44 h-44 md:w-60 md:h-60 rounded-full border-4 border-dashed border-emerald-400/70 bg-emerald-950/30 group-hover:border-emerald-300 group-hover:bg-emerald-900/50 transition-all duration-300 flex flex-col items-center justify-center shadow-2xl backdrop-blur-md">
-                  <span className="text-5xl md:text-7xl font-black text-emerald-300 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)]">
-                    ＋
-                  </span>
-                </div>
-              </div>
+                      <div className="mt-4 text-center">
+                        <h4 className="text-sm font-bold text-gray-500 group-hover:text-emerald-400 transition-colors">
+                          新規作成
+                        </h4>
+                        <p className="text-[11px] text-gray-600 mt-1 max-w-[180px] mx-auto">
+                          新しい円盤石からモンスターを誕生させます
+                        </p>
+                      </div>
+                    </div>
+                  );
+                }
+              })}
 
             </div>
 
@@ -1874,115 +2038,7 @@ export default function App() {
               </div>
             )}
 
-            {/* Modal for selecting login/auth method when creating a new slot */}
-            {selectedSlotForNewGame !== null && (
-              <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                <div className="w-full max-w-lg bg-[#0d0f14] border border-[#333c4d] rounded-3xl p-7 shadow-2xl relative animate-[fadeIn_0.2s_ease-out]">
-                  
-                  <div className="flex justify-between items-center mb-5 border-b border-[#222834] pb-3">
-                    <h3 className="text-xl font-bold text-white">
-                      新規ゲームの開始 (SLOT 0{selectedSlotForNewGame})
-                    </h3>
-                    <button
-                      onClick={() => setSelectedSlotForNewGame(null)}
-                      className="text-sm text-gray-400 hover:text-white font-bold cursor-pointer"
-                    >
-                      閉じる
-                    </button>
-                  </div>
 
-                  <p className="text-sm text-gray-300 mb-6">
-                    プレイ方式を選択してください：
-                  </p>
-
-                  <div className="space-y-4">
-                    {/* Method 1: GitHub OAuth Login */}
-                    <div className="border border-[#28303d] rounded-2xl p-5 bg-[#141821] space-y-3">
-                      <div>
-                        <div className="text-base font-bold text-white">
-                          GitHub アカウント連携
-                        </div>
-                        <div className="text-xs text-gray-400 mt-1">
-                          自身のリポジトリからモンスターを生成できます
-                        </div>
-                      </div>
-                      {isExchangingCode ? (
-                        <div className="py-3 text-center text-sm text-[#8fa87a] flex items-center justify-center space-x-2">
-                          <RefreshCw className="w-5 h-5 animate-spin" />
-                          <span>認証中...</span>
-                        </div>
-                      ) : (
-                        <button
-                          onClick={handleGithubOAuthLogin}
-                          disabled={isLoadingRepos}
-                          className="w-full py-3 mt-1 bg-white hover:bg-gray-100 text-black font-bold text-sm rounded-xl cursor-pointer flex items-center justify-center space-x-2 active:scale-95 transition-all shadow disabled:opacity-50"
-                        >
-                          <GithubIcon />
-                          <span>GitHub でログイン</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Method 2: Play Without Login (Username Search or Offline) */}
-                    <div className="border border-[#28303d] rounded-2xl p-5 bg-[#141821] space-y-4">
-                      <div>
-                        <div className="text-base font-bold text-white">
-                          ゲストプレイ
-                        </div>
-                        <div className="text-xs text-gray-400 mt-1">
-                          ログインせずに公開リポジトリまたはデモデータでプレイします
-                        </div>
-                      </div>
-                      
-                      {/* Sub A: Username search */}
-                      <div className="space-y-2 pt-2 border-t border-[#222834]">
-                        <div className="text-xs text-gray-300">公開ユーザー名で検索:</div>
-                        <div className="flex space-x-2">
-                          <input
-                            type="text"
-                            value={username}
-                            onChange={(e) => setUsername(e.target.value)}
-                            placeholder="ユーザー名"
-                            className="flex-1 px-3 py-2 bg-[#0a0c10] border border-[#2d3647] rounded-xl text-sm text-white outline-none focus:border-[#f0c453]"
-                          />
-                          <button
-                            onClick={() => {
-                              setSelectedSlotForNewGame(null);
-                              fetchGithubRepos(username, token);
-                            }}
-                            disabled={isLoadingRepos}
-                            className="px-4 py-2 bg-[#f0c453] text-black font-bold text-sm rounded-xl cursor-pointer hover:bg-[#f7d067] active:scale-95 transition-all disabled:opacity-50"
-                          >
-                            検索
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Sub B: Offline cartridges */}
-                      <div className="pt-2 border-t border-[#222834]">
-                        <button
-                          onClick={() => {
-                            setSelectedSlotForNewGame(null);
-                            useOfflineCartridges();
-                          }}
-                          className="w-full py-2.5 bg-[#222a38] hover:bg-[#2c3647] text-white border border-[#333d52] font-semibold text-sm rounded-xl cursor-pointer transition-all"
-                        >
-                          デモデータで開始
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {repoError && (
-                    <div className="mt-4 p-3 border border-red-900 bg-red-950/40 text-red-300 text-sm rounded-xl flex items-center space-x-2">
-                      <ShieldAlert className="w-5 h-5 shrink-0" />
-                      <span>{repoError}</span>
-                    </div>
-                  )}
-
-                </div>
-              </div>
-            )}
 
           </div>
         )}
@@ -2033,6 +2089,13 @@ export default function App() {
                 key="summon-stage-wrapper-spawning"
                 className="absolute inset-0 z-10 w-full h-full flex flex-col items-center justify-center animate-[fadeIn_1s_ease-out_forwards]"
               >
+                {/* Skip button for summoning animation */}
+                <button
+                  onClick={handleSkipSummon}
+                  className="absolute top-6 right-6 z-30 px-6 py-2.5 bg-black/60 hover:bg-black/85 text-white/90 hover:text-white border border-white/20 hover:border-white/40 rounded-full font-bold text-xs tracking-widest backdrop-blur-md transition-all shadow-[0_0_15px_rgba(0,0,0,0.5)] cursor-pointer hover:scale-105 active:scale-95 pointer-events-auto"
+                >
+                  SKIP
+                </button>
                 <div className="w-full h-full absolute inset-0">
                   <MonsterRenderer 
                     key="summon-stage-renderer-spawning"
@@ -2372,26 +2435,26 @@ export default function App() {
 
             {/* Slack off overlay */}
             {slackOffEvent && (
-              <div className="absolute inset-0 bg-black/75 z-[150] flex items-center justify-center p-4">
-                <div className="w-full max-w-sm bg-[#2b241e]/95 border border-[#8e3c3c] rounded-2xl p-6 text-center shadow-2xl pointer-events-auto">
-                  <div className="text-red-500 text-sm font-mono font-bold mb-3 uppercase tracking-widest">
+              <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-md z-[150] flex items-center justify-center p-4">
+                <div className="w-full max-w-md bg-slate-900/95 border border-red-500/20 rounded-3xl p-8 text-center shadow-2xl pointer-events-auto">
+                  <div className="text-red-400 text-lg font-black mb-4 uppercase tracking-wider">
                     🚨 警告: 育成サボり発生
                   </div>
-                  <p className="text-xs md:text-sm text-gray-300 font-mono mb-6 leading-relaxed">
+                  <p className="text-base text-slate-200 font-bold mb-8 leading-relaxed">
                     <TypewriterText text={`${monster?.name} はサボって遊んでいます！どうしますか？`} speed={35} />
                   </p>
-                  <div className="space-y-3">
+                  <div className="space-y-4">
                     <button
                       onClick={() => handleScoldChoice(true)}
-                      className="w-full py-2.5 bg-[#722f2f] hover:bg-[#8e3c3c] border border-[#8e3c3c] text-white rounded-lg text-xs font-bold cursor-pointer shadow-md active:translate-y-0.5 transition-all"
+                      className="w-full py-3 bg-red-600 hover:bg-red-500 border border-red-500/30 text-white rounded-xl text-sm font-extrabold cursor-pointer shadow-lg active:scale-98 transition-all"
                     >
-                      ⚡ 厳しく叱る (Loyalty +12, Stress +10)
+                      ⚡ 厳しく叱る (忠誠度 +12, ストレス +10)
                     </button>
                     <button
                       onClick={() => handleScoldChoice(false)}
-                      className="w-full py-2.5 bg-[#3d332b] hover:bg-[#4d4036] border border-[#5c4d40] text-white rounded-lg text-xs font-bold cursor-pointer active:translate-y-0.5 transition-all"
+                      className="w-full py-3 bg-slate-800 hover:bg-slate-700 border border-white/5 text-white rounded-xl text-sm font-extrabold cursor-pointer active:scale-98 transition-all"
                     >
-                      🍃 優しく見逃す (Loyalty -8, Stress -5)
+                      🍃 優しく見逃す (忠誠度 -8, ストレス -5)
                     </button>
                   </div>
                 </div>
@@ -2399,155 +2462,126 @@ export default function App() {
             )}
 
             {/* 1. REPOSITORY-INTEGRATED "日程" (TRAIN/WORK) PANEL */}
+            {/* 1. REPOSITORY-INTEGRATED "日程" (TRAIN/WORK) PANEL */}
             {ranchSubScreen === "TRAIN" && monster && !isActionActive && (
-              <div className="absolute left-6 md:left-12 top-28 bottom-20 w-80 md:w-96 z-20 pointer-events-auto flex flex-col justify-between bg-black/60 backdrop-blur-md border-2 border-gray-300/80 rounded-2xl p-4 shadow-2xl font-mono text-white border-t-2 border-l-2 border-gray-200/90 border-b-2 border-r-2 border-gray-700/90 animate-[fadeIn_0.3s_ease-out_forwards]">
+              <div className="absolute right-6 top-24 bottom-20 w-80 md:w-96 z-30 pointer-events-auto flex flex-col justify-between bg-slate-950/90 border border-slate-700 rounded-lg p-4 shadow-2xl animate-[fadeIn_0.2s_ease-out_forwards] backdrop-blur-sm">
                   
                   {/* A. WORK MENU (Issue Integration) */}
                   {trainMenu === "WORK" && (
-                    <div className="flex-1 flex flex-col overflow-hidden">
+                    <div className="flex-1 flex flex-col overflow-hidden space-y-3">
                       {/* Header */}
-                      <div className="flex justify-between items-center border-b border-[#52453a] pb-2 mb-3">
+                      <div className="flex justify-between items-center border-b border-slate-800 pb-2 shrink-0">
                         <div>
-                          <h4 className="text-xs font-black text-[#dfb73c] tracking-widest uppercase flex items-center space-x-1">
-                            <span>💰 リポジトリお仕事 (Issue)</span>
+                          <h4 className="text-xs font-bold text-slate-300">
+                            💰 リポジトリ課題
                           </h4>
-                          <div className="text-[10px] text-gray-400 font-mono">
-                            {monster.repoOwner}/{monster.repoName}
-                          </div>
                         </div>
                         <button
                           onClick={() => { playCancel(); changeRanchSubScreen(null); }}
-                          className="px-3.5 py-1 bg-black/60 hover:bg-black/90 text-gray-200 hover:text-white font-black text-xs cursor-pointer rounded-xl border border-gray-500/80 shadow transition-colors"
+                          className="px-2.5 py-1 bg-slate-800 hover:bg-slate-750 text-white text-[10px] font-bold cursor-pointer rounded border border-slate-700 transition-colors"
                         >
                           戻る
                         </button>
                       </div>
 
                       {/* Mode Tabs */}
-                      <div className="flex space-x-1 mb-3 bg-[#120d09] p-1 rounded-lg border border-[#52453a]/40">
+                      <div className="flex space-x-1 p-0.5 bg-slate-900 rounded border border-slate-800 shrink-0">
                         <button
                           onClick={() => { playSelect(); setWorkTab("SELECT_ISSUE"); }}
-                          className={`flex-1 py-1.5 text-[11px] font-extrabold rounded-md transition-all ${
+                          className={`flex-1 py-1.5 text-[10px] font-bold rounded cursor-pointer ${
                             workTab === "SELECT_ISSUE"
-                              ? "bg-[#dfb73c] text-black shadow-md"
-                              : "text-gray-400 hover:text-white"
+                              ? "bg-slate-800 text-white shadow-sm"
+                              : "text-slate-500 hover:text-slate-300"
                           }`}
                         >
-                          📋 既存Issue
+                          課題一覧
                         </button>
                         <button
                           onClick={() => { playSelect(); setWorkTab("CREATE_ISSUE"); }}
-                          className={`flex-1 py-1.5 text-[11px] font-extrabold rounded-md transition-all ${
+                          className={`flex-1 py-1.5 text-[10px] font-bold rounded cursor-pointer ${
                             workTab === "CREATE_ISSUE"
-                              ? "bg-[#dfb73c] text-black shadow-md"
-                              : "text-gray-400 hover:text-white"
+                              ? "bg-slate-800 text-white shadow-sm"
+                              : "text-slate-500 hover:text-slate-300"
                           }`}
                         >
-                          ＋ 新規Issue投稿
+                          課題追加
                         </button>
                       </div>
 
                       {/* Tab 1: SELECT EXISTING ISSUE */}
                       {workTab === "SELECT_ISSUE" && (
-                        <div className="flex-1 overflow-y-auto pr-1 space-y-2.5 font-mono">
+                        <div className="flex-1 overflow-y-auto pr-1 space-y-2">
                           {isLoadingRepoData ? (
-                            <div className="text-center py-8 text-xs text-[#dfb73c] animate-pulse">
-                              リポジトリのIssueを読み込み中...
+                            <div className="text-center py-6 text-xs text-slate-400 animate-pulse font-bold">
+                              読込中...
                             </div>
-                          ) : repoIssues.length === 0 ? (
-                            <div className="text-center py-8 text-xs text-gray-400">
-                              利用可能なIssueがありません。「新規Issue投稿」でお仕事を作成しましょう！
+                          ) : repoIssues.filter(issue => !usedIssueNumbers.includes(issue.number)).length === 0 ? (
+                            <div className="text-center py-6 text-xs text-slate-500">
+                              未解決の課題はありません
                             </div>
                           ) : (
-                            repoIssues.map((issue) => {
-                              const isUsed = usedIssueNumbers.includes(issue.number);
-                              return (
+                            repoIssues
+                              .filter(issue => !usedIssueNumbers.includes(issue.number))
+                              .map((issue) => (
                                 <div
                                   key={issue.number}
-                                  className={`p-3 rounded-xl border transition-all text-left flex flex-col justify-between ${
-                                    isUsed
-                                      ? "bg-[#14100d]/60 border-gray-800/80 opacity-50 select-none"
-                                      : "bg-[#251d16]/90 border-[#52453a] hover:border-[#dfb73c] hover:bg-[#33271e]"
-                                  }`}
+                                  className="p-3 bg-slate-900 border border-slate-800 rounded-md text-left flex flex-col justify-between"
                                 >
-                                  <div className="flex justify-between items-start mb-1">
-                                    <span className="text-[11px] font-bold text-[#dfb73c]">
-                                      #{issue.number}
-                                    </span>
-                                    {isUsed ? (
-                                      <span className="text-[9.5px] bg-red-950/80 text-red-400 border border-red-800/60 px-1.5 py-0.5 rounded font-black">
-                                        消化済み
-                                      </span>
-                                    ) : (
-                                      <span className="text-[10px] text-yellow-400 font-extrabold bg-yellow-950/50 px-1.5 py-0.5 rounded border border-yellow-800/40">
-                                        +200~300G
-                                      </span>
-                                    )}
+                                  <div className="flex justify-between items-start mb-1 text-[10px] text-slate-400 font-mono">
+                                    <span>#{issue.number}</span>
+                                    <span className="text-yellow-500 font-bold">+200G~</span>
                                   </div>
-                                  <div className="text-[11.5px] font-extrabold text-white leading-tight mb-2 line-clamp-2">
+                                  <div className="text-xs font-bold text-white mb-2 truncate">
                                     {issue.title}
                                   </div>
+                                  {issue.body && (
+                                    <div className="text-[10px] text-slate-500 leading-normal mb-2 truncate font-mono bg-slate-950/60 p-1.5 rounded border border-slate-800">
+                                      {issue.body}
+                                    </div>
+                                  )}
                                   <button
-                                    disabled={isUsed}
                                     onClick={() => handleSelectIssueWork(issue)}
-                                    className={`w-full py-1.5 rounded-lg text-xs font-black transition-all ${
-                                      isUsed
-                                        ? "bg-gray-800 text-gray-500 cursor-not-allowed"
-                                        : "bg-gradient-to-r from-[#dfb73c] to-[#caa031] text-black hover:scale-[1.02] active:scale-95 cursor-pointer shadow-md"
-                                    }`}
+                                    className="w-full py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded text-[10px] font-bold cursor-pointer transition-colors"
                                   >
-                                    {isUsed ? "消化済み" : "このお仕事をする"}
+                                    消化する
                                   </button>
                                 </div>
-                              );
-                            })
+                              ))
                           )}
                         </div>
                       )}
 
                       {/* Tab 2: CREATE NEW ISSUE */}
                       {workTab === "CREATE_ISSUE" && (
-                        <div className="flex-1 overflow-y-auto pr-1 font-mono flex flex-col justify-between space-y-3">
+                        <div className="flex-1 overflow-y-auto pr-1 flex flex-col justify-between space-y-3 text-xs">
                           <div className="space-y-3">
-                            <div className="text-[11px] text-gray-300">
-                              GitHubリポジトリに新しいIssueを作成してお仕事として完了させます！
-                            </div>
-                            <div>
-                              <label className="block text-[10.5px] text-[#dfb73c] font-bold mb-1">
-                                Issueタイトル *
-                              </label>
+                            <div className="space-y-1">
+                              <label className="block text-[10px] font-bold text-slate-400">課題名 (必須)</label>
                               <input
                                 type="text"
                                 value={newIssueTitle}
                                 onChange={(e) => setNewIssueTitle(e.target.value)}
-                                placeholder="例: バグ修正 / 機能の追加要望"
-                                className="w-full bg-[#120d09] border border-[#52453a] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-600 focus:border-[#dfb73c] outline-none"
+                                placeholder="バグ修正など"
+                                className="w-full bg-slate-900 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-white placeholder-slate-600 outline-none"
                               />
                             </div>
-                            <div>
-                              <label className="block text-[10.5px] text-gray-400 font-bold mb-1">
-                                詳細・備考 (任意)
-                              </label>
+                            <div className="space-y-1">
+                              <label className="block text-[10px] font-bold text-slate-400">詳細</label>
                               <textarea
                                 value={newIssueBody}
                                 onChange={(e) => setNewIssueBody(e.target.value)}
-                                placeholder="作業内容やメモを記述してください..."
+                                placeholder="メモ..."
                                 rows={3}
-                                className="w-full bg-[#120d09] border border-[#52453a] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-600 focus:border-[#dfb73c] outline-none resize-none"
+                                className="w-full bg-slate-900 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-white placeholder-slate-600 outline-none resize-none"
                               />
                             </div>
                           </div>
-
                           <button
                             disabled={isSubmittingIssue || !newIssueTitle.trim()}
                             onClick={handleCreateIssueWork}
-                            className={`w-full py-2.5 rounded-xl text-xs font-extrabold tracking-wider transition-all shadow-lg ${
-                              isSubmittingIssue || !newIssueTitle.trim()
-                                ? "bg-gray-800 text-gray-500 cursor-not-allowed border border-gray-700"
-                                : "bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white cursor-pointer active:scale-95 shadow-emerald-950/50"
-                            }`}
+                            className="w-full py-2 bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-800 text-white font-bold text-xs rounded transition-colors"
                           >
-                            {isSubmittingIssue ? "送信中..." : "🚀 Issueを提出してお仕事開始 (+300G)"}
+                            登録 (+300G)
                           </button>
                         </div>
                       )}
@@ -2556,159 +2590,128 @@ export default function App() {
 
                   {/* B. TRAINING SELECT MENU (Commit / PR Integration) */}
                   {trainMenu === "TRAIN_SELECT" && (
-                    <div className="flex-1 flex flex-col overflow-hidden">
+                    <div className="flex-1 flex flex-col overflow-hidden space-y-3">
                       {/* Header */}
-                      <div className="flex justify-between items-center border-b border-[#52453a] pb-2 mb-3">
+                      <div className="flex justify-between items-center border-b border-slate-800 pb-2 shrink-0">
                         <div>
-                          <h4 className="text-xs font-black text-[#dfb73c] tracking-widest uppercase flex items-center space-x-1">
-                            <span>🏋️ リポジトリ修行 (Commit / PR)</span>
+                          <h4 className="text-xs font-bold text-slate-300">
+                            🏋️ リポジトリ修行
                           </h4>
-                          <div className="text-[10px] text-gray-400 font-mono">
-                            {monster.repoOwner}/{monster.repoName}
-                          </div>
                         </div>
                         <button
                           onClick={() => { playCancel(); changeRanchSubScreen(null); }}
-                          className="px-3.5 py-1 bg-black/60 hover:bg-black/90 text-gray-200 hover:text-white font-black text-xs cursor-pointer rounded-xl border border-gray-500/80 shadow transition-colors"
+                          className="px-2.5 py-1 bg-slate-800 hover:bg-slate-750 text-white text-[10px] font-bold cursor-pointer rounded border border-slate-700 transition-colors"
                         >
                           戻る
                         </button>
                       </div>
 
                       {/* Mode Tabs */}
-                      <div className="flex space-x-1 mb-3 bg-[#120d09] p-1 rounded-lg border border-[#52453a]/40">
+                      <div className="flex space-x-1 p-0.5 bg-slate-900 rounded border border-slate-800 shrink-0">
                         <button
                           onClick={() => { playSelect(); setTrainTab("COMMIT"); }}
-                          className={`flex-1 py-1.5 text-[11px] font-extrabold rounded-md transition-all ${
+                          className={`flex-1 py-1.5 text-[10px] font-bold rounded cursor-pointer ${
                             trainTab === "COMMIT"
-                              ? "bg-[#dfb73c] text-black shadow-md"
-                              : "text-gray-400 hover:text-white"
+                              ? "bg-slate-800 text-white shadow-sm"
+                              : "text-slate-500 hover:text-slate-300"
                           }`}
                         >
-                          ⚡ コミット修練 (軽・中)
+                          コミット修練
                         </button>
                         <button
                           onClick={() => { playSelect(); setTrainTab("PR"); }}
-                          className={`flex-1 py-1.5 text-[11px] font-extrabold rounded-md transition-all ${
+                          className={`flex-1 py-1.5 text-[10px] font-bold rounded cursor-pointer ${
                             trainTab === "PR"
-                              ? "bg-red-600 text-white shadow-md"
-                              : "text-gray-400 hover:text-white"
+                              ? "bg-slate-800 text-white shadow-sm"
+                              : "text-slate-500 hover:text-slate-300"
                           }`}
                         >
-                          🔥 PR特訓 (重)
+                          PR特訓
                         </button>
                       </div>
 
                       {/* Tab 1: COMMIT TRAINING */}
                       {trainTab === "COMMIT" && (
-                        <div className="flex-1 overflow-y-auto pr-1 space-y-2.5 font-mono">
+                        <div className="flex-1 overflow-y-auto pr-1 space-y-2">
                           {isLoadingRepoData ? (
-                            <div className="text-center py-8 text-xs text-[#dfb73c] animate-pulse">
-                              コミット情報を取得中...
+                            <div className="text-center py-6 text-xs text-slate-400 animate-pulse font-bold">
+                              読込中...
                             </div>
-                          ) : repoCommits.length === 0 ? (
-                            <div className="text-center py-8 text-xs text-gray-400">
-                              コミットデータが見つかりませんでした。
+                          ) : repoCommits.filter(cmt => !usedCommitShas.includes(cmt.sha)).length === 0 ? (
+                            <div className="text-center py-6 text-xs text-slate-500">
+                              利用可能なコミットがありません
                             </div>
                           ) : (
-                            repoCommits.map((cmtItem) => {
-                              const isUsed = usedCommitShas.includes(cmtItem.sha);
-                              const shortSha = cmtItem.sha ? cmtItem.sha.slice(0, 7) : "sha";
-                              const cmtMsg = cmtItem.commit?.message || "Commit";
-                              return (
-                                <div
-                                  key={cmtItem.sha}
-                                  className={`p-2.5 rounded-xl border transition-all text-left flex flex-col justify-between ${
-                                    isUsed
-                                      ? "bg-[#14100d]/60 border-gray-800/80 opacity-50 select-none"
-                                      : "bg-[#251d16]/90 border-[#52453a] hover:border-[#dfb73c] hover:bg-[#33271e]"
-                                  }`}
-                                >
-                                  <div className="flex justify-between items-center mb-1">
-                                    <span className="text-[10px] font-bold font-mono text-cyan-400 bg-cyan-950/60 border border-cyan-800/40 px-1.5 py-0.5 rounded">
-                                      commit: {shortSha}
-                                    </span>
-                                    {isUsed && (
-                                      <span className="text-[9.5px] bg-red-950/80 text-red-400 border border-red-800/60 px-1.5 py-0.5 rounded font-black">
-                                        修練済み
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="text-[11px] font-extrabold text-white leading-tight mb-2 line-clamp-2">
-                                    {cmtMsg.split("\n")[0]}
-                                  </div>
-                                  <button
-                                    disabled={isUsed}
-                                    onClick={() => handleSelectCommitTrain(cmtItem)}
-                                    className={`w-full py-1.5 rounded-lg text-xs font-black transition-all ${
-                                      isUsed
-                                        ? "bg-gray-800 text-gray-500 cursor-not-allowed"
-                                        : "bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white cursor-pointer active:scale-95 shadow-md"
-                                    }`}
+                            repoCommits
+                              .filter(cmt => !usedCommitShas.includes(cmt.sha))
+                              .map((cmtItem) => {
+                                const shortSha = cmtItem.sha ? cmtItem.sha.slice(0, 7) : "sha";
+                                const cmtMsg = cmtItem.commit?.message || "Commit";
+                                const ins = cmtItem.insertions || 0;
+                                const del = cmtItem.deletions || 0;
+                                return (
+                                  <div
+                                    key={cmtItem.sha}
+                                    className="p-3 bg-slate-900 border border-slate-800 rounded-md text-left flex flex-col justify-between"
                                   >
-                                    {isUsed ? "修練済み" : "このコミットで修練する"}
-                                  </button>
-                                </div>
-                              );
-                            })
+                                    <div className="flex justify-between items-center mb-1 text-[10px] font-mono text-slate-400">
+                                      <span>[{shortSha}]</span>
+                                      <span className="text-emerald-500">+{ins}/-{del}</span>
+                                    </div>
+                                    <div className="text-xs font-bold text-white mb-2 truncate">
+                                      {cmtMsg.split("\n")[0]}
+                                    </div>
+                                    <button
+                                      onClick={() => handleSelectCommitTrain(cmtItem)}
+                                      className="w-full py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded text-[10px] font-bold transition-colors cursor-pointer"
+                                    >
+                                      修練する
+                                    </button>
+                                  </div>
+                                );
+                              })
                           )}
                         </div>
                       )}
 
                       {/* Tab 2: PULL REQUEST TRAINING */}
                       {trainTab === "PR" && (
-                        <div className="flex-1 overflow-y-auto pr-1 space-y-2.5 font-mono">
+                        <div className="flex-1 overflow-y-auto pr-1 space-y-2">
                           {isLoadingRepoData ? (
-                            <div className="text-center py-8 text-xs text-red-400 animate-pulse">
-                              Pull Request を取得中...
+                            <div className="text-center py-6 text-xs text-slate-400 animate-pulse font-bold">
+                              読込中...
                             </div>
-                          ) : repoPulls.length === 0 ? (
-                            <div className="text-center py-8 text-xs text-gray-400">
-                              Pull Request データが見つかりませんでした。
+                          ) : repoPulls.filter(pull => !usedPullNumbers.includes(pull.number)).length === 0 ? (
+                            <div className="text-center py-6 text-xs text-slate-500">
+                              利用可能なPRがありません
                             </div>
                           ) : (
-                            repoPulls.map((pullItem) => {
-                              const isUsed = usedPullNumbers.includes(pullItem.number);
-                              return (
-                                <div
-                                  key={pullItem.number}
-                                  className={`p-3 rounded-xl border transition-all text-left flex flex-col justify-between ${
-                                    isUsed
-                                      ? "bg-[#14100d]/60 border-gray-800/80 opacity-50 select-none"
-                                      : "bg-[#2b1717]/90 border-red-900/60 hover:border-red-500 hover:bg-[#381a1a]"
-                                  }`}
-                                >
-                                  <div className="flex justify-between items-center mb-1">
-                                    <span className="text-[11px] font-bold text-red-400">
-                                      PR #{pullItem.number}
-                                    </span>
-                                    {isUsed ? (
-                                      <span className="text-[9.5px] bg-red-950/80 text-red-400 border border-red-800/60 px-1.5 py-0.5 rounded font-black">
-                                        特訓済み
-                                      </span>
-                                    ) : (
-                                      <span className="text-[9.5px] bg-red-900/40 text-red-200 border border-red-700/50 px-1.5 py-0.5 rounded font-bold">
-                                        🔥 重修行
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="text-[11.5px] font-extrabold text-white leading-tight mb-2 line-clamp-2">
-                                    {pullItem.title}
-                                  </div>
-                                  <button
-                                    disabled={isUsed}
-                                    onClick={() => handleSelectPullTrain(pullItem)}
-                                    className={`w-full py-1.5 rounded-lg text-xs font-black transition-all ${
-                                      isUsed
-                                        ? "bg-gray-800 text-gray-500 cursor-not-allowed"
-                                        : "bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white cursor-pointer active:scale-95 shadow-md animate-pulse"
-                                    }`}
+                            repoPulls
+                              .filter(pull => !usedPullNumbers.includes(pull.number))
+                              .map((pullItem) => {
+                                const ins = pullItem.additions || 0;
+                                const del = pullItem.deletions || 0;
+                                return (
+                                  <div
+                                    key={pullItem.number}
+                                    className="p-3 bg-slate-900 border border-slate-800 rounded-md text-left flex flex-col justify-between"
                                   >
-                                    {isUsed ? "特訓済み" : "このPRで重修練・特訓する"}
-                                  </button>
-                                </div>
-                              );
-                            })
+                                    <div className="flex justify-between items-center mb-1 text-[10px] font-mono text-slate-400">
+                                      <span>PR #{pullItem.number}</span>
+                                      <span className="text-rose-500">+{ins}/-{del}</span>
+                                    </div>
+                                    <div className="text-xs font-bold text-white mb-2 truncate">
+                                      {pullItem.title}
+                                    </div>
+                                    <button
+                                      onClick={() => handleSelectPullTrain(pullItem)}
+                                      className="w-full py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded text-[10px] font-bold transition-colors cursor-pointer"
+                                    >
+                                      特訓する
+                                    </button>
+                                  </div>
+                                );
+                              })
                           )}
                         </div>
                       )}
@@ -2817,34 +2820,34 @@ export default function App() {
 
             {/* 2.2. SHOP SCREEN (ショップ画面) */}
             {ranchSubScreen === "SHOP" && (
-              <div className="absolute inset-0 z-20 pointer-events-none select-none flex flex-col justify-center items-center p-8 animate-[fadeIn_0.3s_ease-out_forwards]">
-                {/* Main Wooden Shop Panel */}
-                <div className="w-[540px] bg-[#2b241e]/95 border-2 border-gray-400 p-1.5 shadow-2xl pointer-events-auto select-none font-mono text-white rounded-2xl">
-                  <div className="border border-white/20 p-5 rounded-xl bg-black/55 flex flex-col space-y-4">
+              <div className="absolute inset-0 z-20 pointer-events-none select-none flex flex-col justify-center items-center p-4 md:p-8 animate-[fadeIn_0.3s_ease-out_forwards]">
+                {/* Main Slate Shop Panel */}
+                <div className="w-full max-w-2xl bg-slate-900/95 border border-white/10 p-2 shadow-2xl pointer-events-auto select-none text-white rounded-3xl backdrop-blur-md">
+                  <div className="p-6 rounded-2xl bg-slate-950/40 flex flex-col space-y-5">
                     
                     {/* Header: Shop Keeper Info & Balance */}
-                    <div className="flex justify-between items-center border-b border-[#52453a]/60 pb-3">
-                      <div className="flex items-center space-x-3 text-left">
-                        <div className="w-12 h-12 animate-[bounce_2s_infinite] shrink-0">
-                          <img src="/user.png" alt="Shopkeeper" className="w-full h-full object-contain filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.5)]" />
+                    <div className="flex justify-between items-center border-b border-white/5 pb-4">
+                      <div className="flex items-center space-x-4 text-left">
+                        <div className="w-14 h-14 animate-[bounce_2s_infinite] shrink-0">
+                          <img src="/user.png" alt="Shopkeeper" className="w-full h-full object-contain filter drop-shadow-[0_2px_8px_rgba(0,0,0,0.5)]" />
                         </div>
                         <div>
-                          <h3 className="text-sm font-black text-[#dfb73c] tracking-widest uppercase">ショップ・コルト</h3>
-                          <p className="text-xs text-gray-200 mt-0.5 font-bold">育成に役立つ差し入れをどうぞ！</p>
+                          <h3 className="text-base md:text-lg font-black text-emerald-400 tracking-wider">ショップ・コルト</h3>
+                          <p className="text-xs md:text-sm text-slate-300 mt-0.5">育成に役立つ差し入れをどうぞ！</p>
                         </div>
                       </div>
                       
-                      <div className="text-right bg-black/40 border border-[#52453a]/40 px-3 py-1 rounded-lg">
-                        <span className="text-[10px] text-gray-400 font-bold block uppercase tracking-wider leading-none">所持金</span>
-                        <span className="text-lg font-black text-yellow-400 leading-none block mt-1.5">{gold} G</span>
+                      <div className="text-right bg-slate-950/60 border border-white/5 px-4 py-2 rounded-xl">
+                        <span className="text-[10px] text-slate-400 font-black block uppercase tracking-wider leading-none">所持金</span>
+                        <span className="text-lg md:text-xl font-black text-yellow-400 leading-none block mt-1.5">{gold} G</span>
                       </div>
                     </div>
-
+ 
                     {/* Body: Left List / Right Description (2-Columns Layout) */}
-                    <div className="grid grid-cols-5 gap-4.5 min-h-[220px]">
+                    <div className="grid grid-cols-1 md:grid-cols-5 gap-5 min-h-[260px]">
                       
                       {/* Left Column: Items List (Col Span 2) */}
-                      <div className="col-span-2 flex flex-col space-y-2 overflow-y-auto pr-1">
+                      <div className="md:col-span-2 flex flex-col space-y-2.5 overflow-y-auto pr-1">
                         {[
                           { key: "COFFEE", name: "☕ コーヒー", price: 80 },
                           { key: "ENERGY_DRINK", name: "⚡ エナドリ", price: 150 },
@@ -2856,21 +2859,21 @@ export default function App() {
                             <button
                               key={item.key}
                               onClick={() => { playSelect(); setSelectedShopItem(item.key as any); }}
-                              className={`w-full p-3 rounded-lg border text-left transition-all cursor-pointer flex justify-between items-center ${
+                              className={`w-full p-4 rounded-xl border text-left transition-all cursor-pointer flex justify-between items-center ${
                                 isSelected
-                                  ? "bg-[#dfb73c]/15 border-[#dfb73c] text-white shadow-md scale-[1.02]"
-                                  : "bg-[#130d0a]/60 border-[#52453a]/40 text-gray-300 hover:border-[#dfb73c]/50 hover:bg-[#130d0a]/80"
+                                  ? "bg-emerald-500/10 border-emerald-500 text-white shadow-md scale-[1.02]"
+                                  : "bg-slate-950/60 border-white/5 text-slate-300 hover:border-emerald-500/50 hover:bg-slate-950/90"
                               }`}
                             >
-                              <span className="text-[13.5px] font-black">{item.name}</span>
-                              <span className="text-xs font-mono font-bold text-yellow-500">{item.price}G</span>
+                              <span className="text-sm md:text-base font-bold">{item.name}</span>
+                              <span className="text-sm font-bold text-yellow-400">{item.price}G</span>
                             </button>
                           );
                         })}
                       </div>
-
+ 
                       {/* Right Column: Detailed Description (Col Span 3) */}
-                      <div className="col-span-3 bg-[#130d0a]/85 border border-[#52453a]/50 rounded-lg p-3.5 flex flex-col justify-between">
+                      <div className="md:col-span-3 bg-slate-950/60 border border-white/5 rounded-xl p-4 flex flex-col justify-between">
                         {/* Item Details */}
                         {(() => {
                           const itemDetails = {
@@ -2917,37 +2920,37 @@ export default function App() {
                               ]
                             }
                           }[selectedShopItem];
-
+ 
                           const count = inventory[selectedShopItem] || 0;
-
+ 
                           return (
                             <>
-                              <div className="text-left space-y-2.5">
-                                <div className="flex items-center space-x-2 border-b border-[#52453a]/40 pb-1.5">
-                                  <span className="text-2xl">{itemDetails.emoji}</span>
+                              <div className="text-left space-y-3">
+                                <div className="flex items-center space-x-3 border-b border-white/5 pb-2">
+                                  <span className="text-3xl">{itemDetails.emoji}</span>
                                   <div className="flex-1">
-                                    <h4 className="text-sm font-black text-white">{itemDetails.name}</h4>
-                                    <p className="text-[10.5px] text-[#dfb73c] font-mono leading-none mt-0.5 font-bold">価格: {itemDetails.price} G / 所持数: {count}個</p>
+                                    <h4 className="text-base font-black text-white">{itemDetails.name}</h4>
+                                    <p className="text-xs text-yellow-400 font-bold mt-0.5">価格: {itemDetails.price} G / 所持数: {count}個</p>
                                   </div>
                                 </div>
-                                <p className="text-[12px] text-gray-200 leading-relaxed font-bold">
+                                <p className="text-sm text-slate-300 leading-relaxed font-medium">
                                   {itemDetails.desc}
                                 </p>
-                                <div className="space-y-1 bg-black/40 p-2.5 rounded border border-[#52453a]/30">
-                                  <div className="text-[9.5px] text-gray-500 font-bold uppercase tracking-wider">効果一覧:</div>
+                                <div className="space-y-1 bg-slate-950 p-3 rounded-lg border border-white/5">
+                                  <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">効果一覧:</div>
                                   {itemDetails.effects.map((eff, i) => (
-                                    <div key={i} className="text-[11px] text-[#dfb73c] font-mono font-black">{eff}</div>
+                                    <div key={i} className="text-xs text-yellow-400 font-bold">{eff}</div>
                                   ))}
                                 </div>
                               </div>
-
+ 
                               <button
                                 onClick={() => handleBuyItem(selectedShopItem)}
                                 disabled={gold < itemDetails.price}
-                                className={`w-full py-2 mt-2.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                                className={`w-full py-2.5 mt-4 rounded-xl text-sm font-extrabold transition-all cursor-pointer ${
                                   gold >= itemDetails.price
-                                    ? "bg-gradient-to-r from-[#dfb73c] to-[#caa031] text-[#1d1611] hover:scale-[1.02] active:scale-95 shadow-md shadow-yellow-950/20"
-                                    : "bg-gray-800/40 text-gray-500 border border-gray-700/20 cursor-not-allowed"
+                                    ? "bg-emerald-500 text-slate-950 hover:bg-emerald-400 active:scale-95 shadow-lg"
+                                    : "bg-slate-800 text-slate-500 border border-white/5 cursor-not-allowed"
                                 }`}
                               >
                                 {gold >= itemDetails.price ? "このアイテムを購入する" : "資金が不足しています"}
@@ -2956,22 +2959,22 @@ export default function App() {
                           );
                         })()}
                       </div>
-
+ 
                     </div>
-
+ 
                     {/* Footer Return Button */}
-                    <div className="flex justify-between items-center border-t border-[#52453a]/60 pt-3">
-                      <div className="text-[8px] text-gray-500 font-bold uppercase tracking-wider">
+                    <div className="flex justify-between items-center border-t border-white/5 pt-4">
+                      <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
                         カバン中身: ☕x{inventory.COFFEE} ⚡x{inventory.ENERGY_DRINK} 🍕x{inventory.PIZZA} 🍌x{inventory.BANANA}
                       </div>
                       <button
                         onClick={() => { playCancel(); changeRanchSubScreen(null); }}
-                        className="px-4 py-1.5 bg-[#4c392c]/50 hover:bg-[#dfb73c]/10 border border-[#52453a] hover:border-[#dfb73c] text-white rounded-lg text-xs font-bold transition-all cursor-pointer active:translate-y-0.5"
+                        className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer active:scale-95"
                       >
                         ◀ 店を出る
                       </button>
                     </div>
-
+ 
                   </div>
                 </div>
               </div>
@@ -3302,79 +3305,303 @@ export default function App() {
                     <div className="grid grid-cols-2 gap-8 max-w-xl w-full pointer-events-auto p-4 animate-[fadeIn_0.2s_ease-out]">
                       {/* Left button: Summon */}
                       <button
-                        onClick={() => { playConfirm(); setShrineTab("SUMMON_SELECT"); }}
-                        className="bg-[#2b241e]/95 border border-[#dfb73c]/60 p-8 rounded-2xl hover:border-[#dfb73c] text-center cursor-pointer hover:scale-[1.03] active:scale-95 transition-all shadow-2xl flex flex-col items-center justify-center space-y-4 bg-cover bg-center text-white"
-                        style={{ backgroundImage: "url('/button_texture.jpg')" }}
+                        onClick={() => { playConfirm(); setShrineTab("SUMMON_SELECT"); scanLocalRepos(); }}
+                        className="bg-slate-800/85 backdrop-blur-md border border-white/10 p-10 rounded-3xl hover:border-emerald-500/50 text-center cursor-pointer hover:scale-[1.03] active:scale-95 transition-all shadow-2xl flex flex-col items-center justify-center space-y-4 text-white"
                       >
-                        <span className="text-5xl leading-none">💿</span>
-                        <span className="font-extrabold text-sm text-[#dfb73c] tracking-widest">ディスク召喚</span>
-                        <span className="text-[9px] text-gray-400 font-mono">リポジトリから再生</span>
+                        <span className="text-6xl leading-none float-anim">💿</span>
+                        <span className="font-black text-lg text-emerald-400 tracking-wider">ディスク召喚</span>
+                        <span className="text-xs text-slate-300 font-medium">リポジトリから再生</span>
                       </button>
 
                       {/* Right button: Manage */}
                       <button
                         onClick={() => { playConfirm(); setShrineTab("MANAGE"); setSelectedManageItem(null); }}
-                        className="bg-[#2b241e]/95 border border-[#dfb73c]/60 p-8 rounded-2xl hover:border-[#dfb73c] text-center cursor-pointer hover:scale-[1.03] active:scale-95 transition-all shadow-2xl flex flex-col items-center justify-center space-y-4 bg-cover bg-center text-white"
-                        style={{ backgroundImage: "url('/button_texture.jpg')" }}
+                        className="bg-slate-800/85 backdrop-blur-md border border-white/10 p-10 rounded-3xl hover:border-blue-500/50 text-center cursor-pointer hover:scale-[1.03] active:scale-95 transition-all shadow-2xl flex flex-col items-center justify-center space-y-4 text-white"
                       >
-                        <span className="text-5xl leading-none">📦</span>
-                        <span className="font-extrabold text-sm text-[#dfb73c] tracking-widest">モンスター管理</span>
-                        <span className="text-[9px] text-gray-400 font-mono">逃がす・スロット操作</span>
+                        <span className="text-6xl leading-none float-anim">📦</span>
+                        <span className="font-black text-lg text-blue-400 tracking-wider">モンスター管理</span>
+                        <span className="text-xs text-slate-300 font-medium">冬眠・逃がす・操作</span>
                       </button>
                     </div>
                   </div>
                 )}
 
-                {/* B. SUMMON_SELECT: Simplest search & click list view */}
+                {/* B. SUMMON_SELECT: Modern Tab-based Summon view */}
                 {shrineTab === "SUMMON_SELECT" && (
-                  <div className="absolute inset-x-24 top-24 bottom-24 bg-[#2b241e]/95 border border-[#52453a] rounded-2xl p-6 shadow-xl flex flex-col space-y-3 z-20 pointer-events-auto animate-[fadeIn_0.3s_ease-out_forwards]">
-                    <div className="flex justify-between items-center border-b border-[#52453a]/40 pb-2 shrink-0">
-                      <h3 className="text-sm font-bold tracking-widest text-[#dfb73c]">💿 リポジトリを選択して再生 (Summon)</h3>
+                  <div className="absolute inset-x-12 md:inset-x-24 top-16 bottom-16 bg-[#172033]/95 border border-white/10 rounded-3xl p-6 md:p-8 shadow-2xl flex flex-col space-y-4 z-20 pointer-events-auto animate-[fadeIn_0.3s_ease-out_forwards]">
+                    
+                    {/* Header */}
+                    <div className="flex justify-between items-center border-b border-white/5 pb-4 shrink-0">
+                      <div>
+                        <h3 className="text-lg md:text-xl font-black text-white drop-shadow">💿 ディスク召喚 (SUMMON MONSTER)</h3>
+                        <p className="text-xs text-slate-400 mt-1">円盤石（リポジトリ）のソースコード情報からモンスターを再生します</p>
+                      </div>
                       <button
                         onClick={() => { playCancel(); setShrineTab("MENU"); }}
-                        className="px-3.5 py-1.5 bg-black/60 hover:bg-black/90 text-gray-200 hover:text-white border border-gray-500/80 rounded-xl font-bold text-xs cursor-pointer shadow transition-all active:scale-95 backdrop-blur-md"
+                        className="px-5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 rounded-xl font-bold text-sm cursor-pointer shadow-lg active:scale-95 transition-all"
                       >
-                        ◀ メニューに戻る
+                        ◀ 戻る
                       </button>
                     </div>
 
-                    <div className="flex space-x-2 shrink-0">
-                      <input
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="キーワードでディスクを絞り込む..."
-                        className="w-full px-3 py-2 bg-[#130d0a]/90 border border-[#52453a] rounded-lg text-xs text-white focus:outline-none focus:border-[#dfb73c]/50 placeholder-gray-500 font-mono"
-                      />
+                    {/* Source Selector Tabs */}
+                    <div className="flex bg-slate-950/40 p-1 rounded-xl border border-white/5 shrink-0">
+                      {[
+                        { id: "LOCAL", label: "📁 ローカルプロジェクト", desc: "自動検出" },
+                        { id: "GITHUB", label: "🔑 GitHubリポジトリ", desc: "PAT連携" },
+                        { id: "DEMO", label: "💿 デモディスク", desc: "カートリッジ" }
+                      ].map((tab) => (
+                        <button
+                          key={tab.id}
+                          onClick={() => {
+                            playSelect();
+                            setSummonSourceTab(tab.id as any);
+                            if (tab.id === "LOCAL") {
+                              scanLocalRepos();
+                            } else if (tab.id === "DEMO") {
+                              setRepos(getMockRepositories());
+                            }
+                          }}
+                          className={`flex-1 py-2 px-3 rounded-lg text-center cursor-pointer transition-all ${
+                            summonSourceTab === tab.id
+                              ? "bg-emerald-500 text-slate-950 font-black shadow-md"
+                              : "text-slate-400 hover:text-slate-200 font-medium"
+                          }`}
+                        >
+                          <div className="text-sm">{tab.label}</div>
+                        </button>
+                      ))}
                     </div>
 
-                    {/* Simple compact list. Clicking triggers handleSummon directly. */}
-                    <div className="flex-1 bg-[#130d0a]/80 border border-[#52453a]/60 rounded-xl overflow-y-auto p-2.5 scrollbar-thin space-y-1.5">
-                      {filteredRepos.length === 0 ? (
-                        <div className="h-full flex items-center justify-center text-xs text-gray-500 font-mono">
-                          該当するディスクが見つかりません。
+                    {/* Tab Contents */}
+                    <div className="flex-1 min-h-0 flex flex-col space-y-3">
+                      
+                      {/* 1. LOCAL REPOS TAB */}
+                      {summonSourceTab === "LOCAL" && (
+                        <div className="flex-1 flex flex-col min-h-0 space-y-3">
+                          {isScanningLocal ? (
+                            <div className="flex-1 flex flex-col items-center justify-center space-y-4">
+                              <RefreshCw className="w-10 h-10 text-emerald-400 animate-spin" />
+                              <div className="text-sm font-bold text-slate-300">PC内の Git プロジェクトを自動検出中...</div>
+                              <div className="text-xs text-slate-500">ホームディレクトリ直下などを探索しています</div>
+                            </div>
+                          ) : (
+                            <div className="flex-1 flex flex-col min-h-0 space-y-3">
+                              {/* Filter/Search */}
+                              <input
+                                type="text"
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                placeholder="プロジェクト名で絞り込む..."
+                                className="w-full px-4 py-2.5 bg-slate-950/70 border border-white/10 rounded-xl text-sm text-white focus:outline-none focus:border-emerald-500 transition-colors"
+                              />
+
+                              {/* Path scan list */}
+                              <div className="flex-1 bg-slate-950/30 border border-white/5 rounded-2xl overflow-y-auto p-3 space-y-2">
+                                {localRepos.filter(r => r.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 ? (
+                                  <div className="h-full flex flex-col items-center justify-center text-slate-500 space-y-2 p-6">
+                                    <span className="text-2xl">📁</span>
+                                    <span className="text-sm">Git プロジェクトが自動検出されませんでした。</span>
+                                    <button 
+                                      onClick={scanLocalRepos}
+                                      className="mt-2 px-4 py-1.5 bg-slate-800 hover:bg-slate-700 border border-white/5 text-slate-200 text-xs rounded-lg font-bold"
+                                    >
+                                      再スキャン
+                                    </button>
+                                  </div>
+                                ) : (
+                                  localRepos
+                                    .filter(r => r.name.toLowerCase().includes(searchQuery.toLowerCase()))
+                                    .map((rp, idx) => (
+                                      <button
+                                        key={idx}
+                                        onClick={() => summonFromLocalRepoPath(rp.path)}
+                                        className="w-full bg-slate-800/40 border border-white/5 hover:border-emerald-500/50 hover:bg-emerald-500/5 p-4 rounded-xl flex items-center justify-between transition-all cursor-pointer text-left active:scale-[0.99]"
+                                      >
+                                        <div className="truncate pr-3">
+                                          <span className="text-base font-bold text-white block truncate">{rp.name}</span>
+                                          <span className="text-xs text-slate-400 mt-1 font-mono block truncate">{rp.path}</span>
+                                        </div>
+                                        <span className="text-xs font-black text-emerald-400 shrink-0 bg-emerald-950/50 px-3 py-1 rounded-full border border-emerald-500/20">
+                                          スキャン & 召喚
+                                        </span>
+                                      </button>
+                                    ))
+                                )}
+                              </div>
+
+                              {/* Manual folder scan fallback */}
+                              <div className="bg-slate-900/50 border border-white/5 p-3 rounded-2xl shrink-0 flex items-center space-x-2">
+                                <span className="text-xs text-slate-400 shrink-0">パスを手動指定:</span>
+                                <input
+                                  type="text"
+                                  value={localRepoPath}
+                                  onChange={(e) => setLocalRepoPath(e.target.value)}
+                                  placeholder="/home/sh1ragami/my-project"
+                                  className="flex-1 px-3 py-1.5 bg-slate-950 border border-white/10 rounded-xl text-xs text-white outline-none focus:border-emerald-500"
+                                />
+                                <button
+                                  onClick={() => summonFromLocalRepoPath(localRepoPath)}
+                                  disabled={!localRepoPath}
+                                  className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl cursor-pointer disabled:opacity-50"
+                                >
+                                  読込
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      ) : (
-                        filteredRepos.map((rp) => (
-                          <button
-                            key={rp.id}
-                            onClick={() => handleSummon(rp)}
-                            className="w-full bg-[#2b241e]/30 border border-[#52453a]/30 hover:border-[#dfb73c] hover:bg-[#dfb73c]/5 p-3 rounded-xl flex items-center justify-between transition-all cursor-pointer text-left font-mono active:scale-[0.99]"
-                          >
-                            <div className="truncate pr-3">
-                              <span className="text-xs font-bold text-white truncate block">{rp.name}</span>
-                              <span className="text-[9.5px] text-gray-500 mt-0.5">@{rp.owner?.login || "unknown"}</span>
-                            </div>
-                            <div className="flex items-center space-x-3 shrink-0">
-                              <span className="text-[10px] text-[#dfb73c] font-bold">★ {rp.stargazers_count}</span>
-                              <span className="text-[9.5px] bg-black/40 px-2 py-0.5 rounded text-gray-400 border border-[#52453a]/25 uppercase font-extrabold">
-                                {rp.language || "Plain"}
-                              </span>
-                            </div>
-                          </button>
-                        ))
                       )}
+
+                      {/* 2. GITHUB TAB */}
+                      {summonSourceTab === "GITHUB" && (
+                        <div className="flex-1 flex flex-col min-h-0 space-y-3">
+                          {!accessToken ? (
+                            <div className="flex-1 flex flex-col items-center justify-center p-6 bg-slate-900/40 border border-white/5 rounded-2xl space-y-4">
+                              <div className="text-center space-y-2">
+                                <div className="text-base font-bold text-white">GitHub パーソナルアクセストークン (PAT)</div>
+                                <div className="text-xs text-slate-400">リモートリポジトリからモンスターを召喚するには PAT を入力してください</div>
+                              </div>
+                              <div className="w-full max-w-sm flex flex-col space-y-3">
+                                <input
+                                  type="password"
+                                  value={githubPat}
+                                  onChange={(e) => setGithubPat(e.target.value)}
+                                  placeholder="ghp_..."
+                                  className="w-full px-4 py-2 bg-slate-950 border border-white/10 rounded-xl text-sm text-white focus:outline-none focus:border-yellow-500"
+                                />
+                                <button
+                                  onClick={() => fetchGithubReposInShrine(githubPat)}
+                                  disabled={isLoadingRepos || !githubPat}
+                                  className="w-full py-2.5 bg-yellow-500 hover:bg-yellow-400 text-slate-950 font-extrabold text-sm rounded-xl cursor-pointer disabled:opacity-50 transition-colors"
+                                >
+                                  連携してリポジトリ取得
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex-1 flex flex-col min-h-0 space-y-3">
+                              {/* Filter/Search */}
+                              <input
+                                type="text"
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                placeholder="リポジトリ名で絞り込む..."
+                                className="w-full px-4 py-2.5 bg-slate-950/70 border border-white/10 rounded-xl text-sm text-white focus:outline-none focus:border-yellow-500 transition-colors"
+                              />
+
+                              <div className="flex-1 bg-slate-950/30 border border-white/5 rounded-2xl overflow-y-auto p-3 space-y-2">
+                                {repos.filter(r => r.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 ? (
+                                  <div className="h-full flex items-center justify-center text-slate-500 text-sm">
+                                    該当するリポジトリがありません。
+                                  </div>
+                                ) : (
+                                  repos
+                                    .filter(r => r.name.toLowerCase().includes(searchQuery.toLowerCase()))
+                                    .map((rp) => (
+                                      <button
+                                        key={rp.id}
+                                        onClick={() => {
+                                          playConfirm();
+                                          const previewMonster = generateMonster(rp);
+                                          setSummonConfirmRepo(rp);
+                                          setSummonConfirmMonster(previewMonster);
+                                        }}
+                                        className="w-full bg-slate-800/40 border border-white/5 hover:border-yellow-500/50 hover:bg-yellow-500/5 p-4 rounded-xl flex items-center justify-between transition-all cursor-pointer text-left active:scale-[0.99]"
+                                      >
+                                        <div className="truncate pr-3">
+                                          <span className="text-base font-bold text-white block truncate">{rp.name}</span>
+                                          <span className="text-xs text-slate-400 mt-1 block truncate">@{rp.owner?.login || "unknown"}</span>
+                                        </div>
+                                        <div className="flex items-center space-x-3 shrink-0">
+                                          <span className="text-xs text-yellow-400 font-bold">★ {rp.stargazers_count}</span>
+                                          <span className="text-[10px] bg-slate-950 border border-white/5 px-2.5 py-1 rounded-md text-slate-300 font-bold uppercase">
+                                            {rp.language || "Plain"}
+                                          </span>
+                                        </div>
+                                      </button>
+                                    ))
+                                )}
+                              </div>
+
+                              {/* Logout/Disconnect Option */}
+                              <div className="flex justify-end shrink-0">
+                                <button
+                                  onClick={() => {
+                                    if (window.confirm("GitHub連携を解除しますか？")) {
+                                      playCancel();
+                                      localStorage.removeItem("github_access_token");
+                                      setAccessToken("");
+                                      setRepos([]);
+                                    }
+                                  }}
+                                  className="text-xs text-red-400 hover:text-red-300 font-bold py-1 px-3 bg-red-950/20 border border-red-900/30 rounded-lg"
+                                >
+                                  🚪 連携解除
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* 3. DEMO TAB */}
+                      {summonSourceTab === "DEMO" && (
+                        <div className="flex-1 flex flex-col min-h-0 space-y-3">
+                          {/* Filter/Search */}
+                          <input
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="デモディスクを検索..."
+                            className="w-full px-4 py-2.5 bg-slate-950/70 border border-white/10 rounded-xl text-sm text-white focus:outline-none focus:border-yellow-500 transition-colors"
+                          />
+
+                          <div className="flex-1 bg-slate-950/30 border border-white/5 rounded-2xl overflow-y-auto p-3 space-y-2">
+                            {repos.filter(r => r.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 ? (
+                              <div className="h-full flex items-center justify-center text-slate-500 text-sm">
+                                該当するディスクがありません。
+                              </div>
+                            ) : (
+                              repos
+                                .filter(r => r.name.toLowerCase().includes(searchQuery.toLowerCase()))
+                                .map((rp, idx) => (
+                                  <button
+                                    key={idx}
+                                    onClick={() => {
+                                      playConfirm();
+                                      const previewMonster = generateMonster(rp);
+                                      setSummonConfirmRepo(rp);
+                                      setSummonConfirmMonster(previewMonster);
+                                    }}
+                                    className="w-full bg-slate-800/40 border border-white/5 hover:border-emerald-500/50 hover:bg-emerald-500/5 p-4 rounded-xl flex items-center justify-between transition-all cursor-pointer text-left active:scale-[0.99]"
+                                  >
+                                    <div className="truncate pr-3">
+                                      <span className="text-base font-bold text-white block truncate">{rp.name}</span>
+                                      <span className="text-xs text-slate-400 mt-1 block truncate">@{rp.owner?.login || "unknown"}</span>
+                                    </div>
+                                    <div className="flex items-center space-x-3 shrink-0">
+                                      <span className="text-xs text-emerald-400 font-bold bg-emerald-950/30 border border-emerald-500/20 px-2 py-0.5 rounded-md">DEMO</span>
+                                      <span className="text-[10px] bg-slate-950 border border-white/5 px-2.5 py-1 rounded-md text-slate-300 font-bold uppercase">
+                                        {rp.language || "Plain"}
+                                      </span>
+                                    </div>
+                                  </button>
+                                ))
+                            )}
+                          </div>
+                        </div>
+                      )}
+
                     </div>
+
+                    {repoError && (
+                      <div className="p-3 border border-red-900 bg-red-950/40 text-red-300 text-sm rounded-2xl flex items-center space-x-2 shrink-0">
+                        <ShieldAlert className="w-5 h-5 shrink-0" />
+                        <span>{repoError}</span>
+                      </div>
+                    )}
+
                   </div>
                 )}
 
@@ -3718,14 +3945,14 @@ export default function App() {
 
       {/* System Menu Overlay Modal */}
       {isMenuOpen && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-md z-[100] flex items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]">
-          <div className="w-full max-w-sm bg-black/60 backdrop-blur-md border-2 border-gray-300/80 rounded-2xl p-6 relative text-center shadow-2xl select-none font-mono text-white border-t-2 border-l-2 border-gray-200/90 border-b-2 border-r-2 border-gray-700/90">
-            <h2 className="text-base font-black text-white mb-4 border-b border-gray-600/60 pb-3 select-none tracking-widest">⚙️ システム設定メニュー</h2>
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]">
+          <div className="w-full max-w-md bg-slate-900/95 border border-white/10 rounded-3xl p-8 relative text-center shadow-2xl select-none text-white">
+            <h2 className="text-lg font-black text-white mb-5 border-b border-white/5 pb-4 select-none tracking-wider">⚙️ システム設定メニュー</h2>
             
-            <div className="space-y-3 font-mono text-xs">
+            <div className="space-y-4 text-sm">
               <button
                 onClick={() => { playConfirm(); changeScreen("HELP"); setIsMenuOpen(false); }}
-                className="w-full py-3 bg-[#37474f]/50 hover:bg-[#1a237e]/90 border border-white/10 hover:border-blue-400 transition-all cursor-pointer text-left px-4 flex justify-between items-center text-white hover:text-yellow-300 rounded-xl font-bold text-xs md:text-sm shadow-md"
+                className="w-full py-3.5 bg-slate-800/60 hover:bg-slate-700/80 border border-white/5 hover:border-blue-500 transition-all cursor-pointer text-left px-5 flex justify-between items-center text-white hover:text-yellow-300 rounded-xl font-bold shadow-md"
               >
                 <span>📖 遊び方説明書</span>
                 <span className="text-yellow-400 font-black">▶</span>
@@ -3733,30 +3960,30 @@ export default function App() {
 
               <button
                 onClick={() => { playConfirm(); changeScreen("HOF"); setIsMenuOpen(false); }}
-                className="w-full py-3 bg-[#37474f]/50 hover:bg-[#1a237e]/90 border border-white/10 hover:border-blue-400 transition-all cursor-pointer text-left px-4 flex justify-between items-center text-white hover:text-yellow-300 rounded-xl font-bold text-xs md:text-sm shadow-md"
+                className="w-full py-3.5 bg-slate-800/60 hover:bg-slate-700/80 border border-white/5 hover:border-blue-500 transition-all cursor-pointer text-left px-5 flex justify-between items-center text-white hover:text-yellow-300 rounded-xl font-bold shadow-md"
               >
                 <span>🏆 殿堂入りモンスター一覧</span>
                 <span className="text-yellow-400 font-black">▶</span>
               </button>
 
               {/* Sound Controls nested inside system menu */}
-              <div className="border border-gray-600/60 rounded-xl p-3.5 bg-black/40 space-y-3 text-left">
-                <div className="text-[11px] font-black text-amber-300 tracking-widest select-none">🔊 サウンド設定</div>
-                <div className="flex justify-between items-center text-gray-200 font-bold">
+              <div className="border border-white/5 rounded-2xl p-4 bg-slate-950/60 space-y-4 text-left">
+                <div className="text-xs font-black text-amber-300 tracking-wider select-none">🔊 サウンド設定</div>
+                <div className="flex justify-between items-center text-slate-200 font-bold text-sm">
                   <span>効果音</span>
                   <button
                     onClick={handleMuteToggle}
-                    className="px-3.5 py-1.5 border border-gray-500 bg-[#37474f]/60 hover:bg-[#1a237e] text-xs cursor-pointer text-white font-bold rounded-lg transition-colors"
+                    className="px-4 py-1.5 border border-white/5 bg-slate-800 hover:bg-slate-750 text-xs cursor-pointer text-white font-extrabold rounded-lg transition-colors"
                   >
                     {isMuted ? "OFF" : "ON"}
                   </button>
                 </div>
-                <div className="flex justify-between items-center text-gray-200 font-bold">
+                <div className="flex justify-between items-center text-slate-200 font-bold text-sm">
                   <span>BGM 音楽</span>
                   <button
                     onClick={toggleBgm}
-                    className={`px-3.5 py-1.5 border text-xs cursor-pointer font-bold rounded-lg transition-colors ${
-                      isBgmOn ? "bg-amber-400 text-black border-amber-300 font-black" : "bg-[#37474f]/60 text-white border-gray-500 hover:bg-[#1a237e]"
+                    className={`px-4 py-1.5 border text-xs cursor-pointer font-bold rounded-lg transition-colors ${
+                      isBgmOn ? "bg-amber-400 text-slate-950 border-amber-300 font-extrabold shadow-sm" : "bg-slate-800 text-white border-white/5 hover:bg-slate-750"
                     }`}
                   >
                     {isBgmOn ? "ON" : "OFF"}
@@ -3774,7 +4001,7 @@ export default function App() {
                   setIsMenuOpen(false);
                   changeScreen("TITLE");
                 }}
-                className="w-full py-3 bg-[#37474f]/50 hover:bg-[#1a237e]/90 border border-white/10 hover:border-blue-400 transition-all cursor-pointer text-left px-4 flex justify-between items-center text-white hover:text-yellow-300 rounded-xl font-bold text-xs md:text-sm shadow-md mt-3"
+                className="w-full py-3.5 bg-slate-800/60 hover:bg-slate-700/80 border border-white/5 hover:border-blue-500 transition-all cursor-pointer text-left px-5 flex justify-between items-center text-white hover:text-yellow-300 rounded-xl font-bold shadow-md mt-4"
               >
                 <span>🏠 タイトル画面に戻る</span>
                 <span className="text-yellow-400 font-black">▶</span>
@@ -3824,6 +4051,69 @@ export default function App() {
           {selectedItemToThrow === "ENERGY_DRINK" && "⚡"}
           {selectedItemToThrow === "PIZZA" && "🍕"}
           {selectedItemToThrow === "BANANA" && "🍌"}
+        </div>
+      )}
+
+      {summonConfirmRepo && summonConfirmMonster && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]">
+          <div className="w-full max-w-md bg-gradient-to-b from-[#1a202c] to-[#0d1117] border-2 border-emerald-500/80 rounded-3xl p-6 md:p-8 shadow-[0_0_50px_rgba(0,0,0,0.9)] relative text-white font-mono text-center flex flex-col items-center">
+            
+            {/* Title */}
+            <span className="text-[10px] font-black text-emerald-400 tracking-widest bg-emerald-950/60 border border-emerald-500/40 px-4 py-1.5 rounded-full uppercase">
+              円盤石の解析完了
+            </span>
+            
+            <h3 className="text-xl font-black text-white mt-4 tracking-wide max-w-full truncate px-2">
+              {summonConfirmRepo.name.split("/").pop()}
+            </h3>
+            <p className="text-xs text-slate-400 mt-1">
+              言語: <span className="text-emerald-300 font-bold">{summonConfirmRepo.language || "Plain"}</span>
+            </p>
+
+            {/* Silhouette Viewport */}
+            <div className="my-6 relative w-80 h-80 flex items-center justify-center bg-black/55 border border-white/10 rounded-2xl overflow-hidden shadow-2xl">
+              {/* Glow effect */}
+              <div className="absolute inset-0 bg-emerald-500/5 animate-pulse" />
+              <div className="absolute inset-0 flex items-center justify-center text-[120px] opacity-10 pointer-events-none">❓</div>
+              <div style={{ filter: "brightness(0)" }} className="w-full h-full relative z-10">
+                <MonsterRenderer
+                  monster={summonConfirmMonster}
+                  animationState="still"
+                  size={320}
+                />
+              </div>
+            </div>
+
+            <div className="text-sm font-bold text-slate-200 mb-6 px-4">
+              この円盤石からモンスターを誕生させますか？
+            </div>
+
+            {/* Actions */}
+            <div className="flex space-x-3 w-full">
+              <button
+                onClick={() => {
+                  const repo = summonConfirmRepo;
+                  setSummonConfirmRepo(null);
+                  setSummonConfirmMonster(null);
+                  handleSummon(repo);
+                }}
+                className="flex-1 py-3 bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-400 hover:to-green-500 text-slate-950 font-black text-sm rounded-xl cursor-pointer shadow-lg active:scale-95 transition-all"
+              >
+                誕生させる
+              </button>
+              <button
+                onClick={() => {
+                  playCancel();
+                  setSummonConfirmRepo(null);
+                  setSummonConfirmMonster(null);
+                }}
+                className="px-6 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-black text-xs rounded-xl cursor-pointer transition-all active:scale-95"
+              >
+                キャンセル
+              </button>
+            </div>
+
+          </div>
         </div>
       )}
 

@@ -250,11 +250,11 @@ const LANGUAGE_MODEL_MAP: Record<string, string> = {
   CSS: "/models/model_07.glb",
   Vue: "/models/model_07.glb",
   Svelte: "/models/model_07.glb",
-  Ruby: "/models/model_08.glb",
-  PHP: "/models/model_08.glb",
-  Elixir: "/models/model_08.glb",
-  Shell: "/models/model_09.glb",
-  Assembly: "/models/model_09.glb",
+  Ruby: "/models/model_06.glb",
+  PHP: "/models/model_06.glb",
+  Elixir: "/models/model_07.glb",
+  Shell: "/models/model_06.glb",
+  Assembly: "/models/model_04.glb",
 };
 
 export function getModelPathForLanguage(lang: string): string {
@@ -262,7 +262,7 @@ export function getModelPathForLanguage(lang: string): string {
     return LANGUAGE_MODEL_MAP[lang];
   }
   const hash = Math.abs(hashCode(lang || "Unknown"));
-  const modelIndex = (hash % 9) + 1;
+  const modelIndex = (hash % 7) + 1;
   const pad = modelIndex < 10 ? `0${modelIndex}` : `${modelIndex}`;
   return `/models/model_${pad}.glb`;
 }
