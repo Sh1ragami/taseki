@@ -17,6 +17,11 @@ interface MonsterRendererProps {
   onItemCatch?: () => void;
   onItemTimeout?: () => void;
   onThrowExecute?: (coords: { x: number; z: number }) => void;
+  /**
+   * Optional custom Y‑axis rotation (radians) for developer mode.
+   * When provided, it overrides the internal animation rotation.
+   */
+  customRotationY?: number;
 }
 
 export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
@@ -32,6 +37,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
   onItemCatch,
   onItemTimeout,
   onThrowExecute,
+  customRotationY,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -43,6 +49,7 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
   const onItemCatchRef = useRef(onItemCatch);
   const onItemTimeoutRef = useRef(onItemTimeout);
   const onThrowExecuteRef = useRef(onThrowExecute);
+  const customRotationYRef = useRef(customRotationY);
 
   useEffect(() => {
     monsterRef.current = monster;
@@ -52,7 +59,8 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
     onItemCatchRef.current = onItemCatch;
     onItemTimeoutRef.current = onItemTimeout;
     onThrowExecuteRef.current = onThrowExecute;
-  }, [monster, animationState, thrownItem, thrownItemTarget, onItemCatch, onItemTimeout, onThrowExecute]);
+    customRotationYRef.current = customRotationY;
+  }, [monster, animationState, thrownItem, thrownItemTarget, onItemCatch, onItemTimeout, onThrowExecute, customRotationY]);
 
   // Throw animation event bridge
   const triggerThrowRef = useRef<((item: "COFFEE" | "ENERGY_DRINK" | "PIZZA" | "BANANA", target: { x: number; z: number }) => void) | null>(null);
@@ -609,9 +617,14 @@ export const MonsterRenderer: React.FC<MonsterRendererProps> = ({
         dirLight.intensity = 0.5 + (2.8 - 0.5) * t;
         ambientLight.intensity = 0.3 + (0.95 - 0.3) * t;
 
-        // Slow rotate
+        // Slow rotate (default)
         monsterGroup.position.y = Math.sin(time * 0.02) * 0.6;
-        monsterGroup.rotation.y = time * 0.015;
+        // If a custom rotation is supplied (e.g., developer mode), use it.
+        if (customRotationYRef.current !== undefined) {
+          monsterGroup.rotation.y = customRotationYRef.current;
+        } else {
+          monsterGroup.rotation.y = time * 0.015;
+        }
       }
       else if (animationStateRef.current === "idle") {
         // If there is food on the ground, override target destination!
