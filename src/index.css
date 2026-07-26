@@ -1,58 +1,71 @@
-@import url('https://fonts.googleapis.com/css2?family=DotGothic16&family=Press+Start+2P&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&family=Outfit:wght@400;600;800&display=swap');
 @import "tailwindcss";
 
-
 @theme {
-  --font-retro: "DotGothic16", "Press Start 2P", "Courier New", Courier, monospace;
-  --font-press-start: "Press Start 2P", monospace;
+  --font-retro: "Zen Maru Gothic", "Outfit", system-ui, -apple-system, sans-serif;
+  --font-press-start: "Outfit", "Zen Maru Gothic", sans-serif;
   
-  --color-nes-black: #000000;
-  --color-nes-dark: #212529;
-  --color-nes-white: #ffffff;
-  --color-nes-green: #00e676;
-  --color-nes-red: #ff1744;
-  --color-nes-blue: #2979ff;
-  --color-nes-yellow: #ffea00;
-  --color-nes-orange: #ff9100;
-  --color-nes-purple: #d500f9;
-  --color-nes-gray: #aaaaaa;
+  --color-nes-black: #090d16;
+  --color-nes-dark: #172033;
+  --color-nes-white: #f8fafc;
+  --color-nes-green: #10b981;
+  --color-nes-red: #ef4444;
+  --color-nes-blue: #3b82f6;
+  --color-nes-yellow: #fbbf24;
+  --color-nes-orange: #f97316;
+  --color-nes-purple: #8b5cf6;
+  --color-nes-gray: #64748b;
 }
 
 @layer base {
   body {
     font-family: var(--font-retro);
-    background-color: #0f1015;
-    color: #ffffff;
-    image-rendering: pixelated;
+    background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
+    color: #f8fafc;
     overflow-x: hidden;
+    margin: 0;
   }
 }
 
-/* Famicom/NES Border style */
+/* Modern Card/Panel style (Glassmorphism & Soft border) */
 .nes-border {
-  border: 4px solid #ffffff;
-  box-shadow: 0 0 0 4px #000000;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(30, 41, 59, 0.7);
+  backdrop-filter: blur(16px);
+  border-radius: 1.5rem;
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.5);
 }
 
 .nes-border-double {
-  border: 8px double #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(20px);
+  border-radius: 2rem;
+  box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.7);
 }
 
-/* CRT Screen Effect */
+/* Modal overlays (modern glass background) */
+.fixed.inset-0.bg-black\/85 {
+  background-color: rgba(15, 23, 42, 0.82) !important;
+  backdrop-filter: blur(12px);
+}
+
+/* Remove scanline/CRT effect safely by styling it as a modern ambient glow */
 .crt-screen {
+  background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+  border-radius: 1.5rem;
   position: relative;
   overflow: hidden;
-  background-color: #0c0d12;
 }
 
+/* CRT scanlines effect replacement - modern ambient pulse light */
 .crt-screen::before {
   content: " ";
   display: block;
   position: absolute;
   top: 0; left: 0; bottom: 0; right: 0;
-  background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+  background: radial-gradient(circle at 50% 50%, rgba(59, 130, 246, 0.08) 0%, transparent 80%);
   z-index: 10;
-  background-size: 100% 3px, 6px 100%;
   pointer-events: none;
 }
 
@@ -61,65 +74,52 @@
   display: block;
   position: absolute;
   top: 0; left: 0; bottom: 0; right: 0;
-  background: radial-gradient(circle, transparent 60%, rgba(0, 0, 0, 0.5) 100%);
+  background: radial-gradient(circle at 50% 120%, rgba(16, 185, 129, 0.05) 0%, transparent 60%);
   z-index: 11;
   pointer-events: none;
 }
 
-/* Text Blink for Famicom Start Screen */
+/* Soft blink animation (for ambient items) */
 @keyframes blink {
-  0%, 49% { opacity: 1; }
-  50%, 100% { opacity: 0; }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
 }
 
 .blink {
-  animation: blink 1s infinite;
+  animation: blink 2.5s infinite ease-in-out;
 }
 
-/* Shake Animation for Hard Training */
-@keyframes shake {
-  0%, 100% { transform: translateX(0); }
-  10%, 30%, 50%, 70%, 90% { transform: translateX(-5px); }
-  20%, 40%, 60%, 80% { transform: translateX(5px); }
+/* Soft tilt bounce for summoning */
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
 }
 
-.shake {
-  animation: shake 0.5s ease-in-out;
+.float-anim {
+  animation: float 4s ease-in-out infinite;
 }
 
-/* Scanline flicker */
-@keyframes flicker {
-  0% { opacity: 0.95; }
-  50% { opacity: 1.0; }
-  100% { opacity: 0.95; }
+/* General button improvements (modern, glossy, soft transition) */
+button {
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.flicker {
-  animation: flicker 0.15s infinite;
-}
-
-/* Retro Flashing summoning animation */
-@keyframes summon-flash {
-  0%, 20%, 40%, 60%, 80%, 100% { background-color: #000000; }
-  10%, 30%, 50%, 70%, 90% { background-color: #ffffff; }
-}
-
-.summon-flash {
-  animation: summon-flash 1.5s step-end;
-}
-
-/* Customize scrollbar to look blocky */
+/* Custom scrollbar to look rounded and modern */
 ::-webkit-scrollbar {
-  width: 12px;
+  width: 10px;
 }
 ::-webkit-scrollbar-track {
-  background: #111;
-  border-left: 2px solid #333;
+  background: rgba(15, 23, 42, 0.3);
+  border-radius: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #555;
-  border: 2px solid #111;
+  background: rgba(100, 116, 139, 0.5);
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #777;
+  background: rgba(100, 116, 139, 0.8);
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
