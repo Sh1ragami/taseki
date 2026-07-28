@@ -15,6 +15,15 @@
 
 </div>
 
+<br>
+<div align="center">
+  
+ ## [ブラウザですぐ試せるデモサイトはこちら](https://taseki.vercel.app/) 
+  
+ ※一部機能に制限あり
+</div>
+<br>
+
 RepoFarm は、GitHub リポジトリからモンスターを生成・育成し、対戦を通じて自分のプロジェクトをアピールできる「モンスターファーム風」のデスクトップゲームアプリです。
 <img width="1920" height="1080" alt="16" src="https://github.com/user-attachments/assets/1c6a8d2d-ec17-427c-9f2a-3f1193e38fcc" />
 
