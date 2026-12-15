@@ -26,6 +26,21 @@ export type BotCommand =
   | { op: "SHIELD" }
   | { op: "WAIT" };
 
+export type ItemType = "ENERGY" | "HEAL" | "OVERDRIVE";
+
+interface FieldItem {
+  x: number;
+  y: number;
+  type: ItemType;
+}
+
+interface HazardDrone {
+  id: number;
+  x: number;
+  y: number;
+  hp: number;
+}
+
 interface BotState {
   x: number;
   y: number;
@@ -34,13 +49,9 @@ interface BotState {
   energy: number;
   maxEnergy: number;
   shield: boolean;
+  overdrive: boolean;
   facing: BotDir;
   lastResult: string;
-}
-
-interface CorePickup {
-  x: number;
-  y: number;
 }
 
 interface LaserFx {
@@ -66,23 +77,75 @@ type DuelPhase = "MATCHING" | "VS_CUTIN" | "PREP" | "FIGHT" | "RESULT";
 const GRID_W = 9;
 const GRID_H = 7;
 
-// Tactical Micromouse-style symmetrical obstacle maps (pillars block BOTH movement & lasers!)
-const ARENA_WALL_LAYOUTS: Array<Array<[number, number]>> = [
-  [
-    [2, 1], [2, 2], [2, 4], [2, 5],
-    [4, 3],
-    [6, 1], [6, 2], [6, 4], [6, 5],
-  ],
-  [
-    [3, 1], [5, 1],
-    [2, 3], [4, 2], [4, 4], [6, 3],
-    [3, 5], [5, 5],
-  ],
-  [
-    [1, 3], [3, 2], [3, 4],
-    [5, 2], [5, 4], [7, 3],
-  ],
-];
+/** Procedurally generate a guaranteed-connected symmetrical arena with random walls, hazard traps, items & roaming drones */
+function generateRandomArena(): {
+  walls: Set<string>;
+  hazards: Set<string>;
+  items: FieldItem[];
+  drones: HazardDrone[];
+} {
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const walls = new Set<string>();
+    const hazards = new Set<string>();
+    const pillarPairs = 4 + Math.floor(Math.random() * 4); // 8..14 symmetrical pillars
+    for (let i = 0; i < pillarPairs; i++) {
+      const x = 1 + Math.floor(Math.random() * 4); // 1..4
+      const y = Math.floor(Math.random() * GRID_H);
+      if ((x === 0 && y === 3) || (x === 1 && y === 3)) continue;
+      walls.add(`${x},${y}`);
+      walls.add(`${GRID_W - 1 - x},${y}`);
+    }
+    // Verify player (0,3) can reach rival (8,3) via BFS
+    if (!bfsNextStep(walls, 0, 3, GRID_W - 1, 3)) continue;
+
+    // Place 2..4 symmetrical magma/electric hazard floor tiles
+    const hazPairs = 1 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < hazPairs; i++) {
+      const x = 2 + Math.floor(Math.random() * 3);
+      const y = Math.floor(Math.random() * GRID_H);
+      const k1 = `${x},${y}`;
+      const k2 = `${GRID_W - 1 - x},${y}`;
+      if (!walls.has(k1) && !walls.has(k2) && !(x === 0 && y === 3)) {
+        hazards.add(k1);
+        hazards.add(k2);
+      }
+    }
+
+    const pickOpen = (occupied: Set<string>): [number, number] => {
+      for (let t = 0; t < 40; t++) {
+        const x = 1 + Math.floor(Math.random() * (GRID_W - 2));
+        const y = Math.floor(Math.random() * GRID_H);
+        const k = `${x},${y}`;
+        if (!walls.has(k) && !hazards.has(k) && !occupied.has(k)) {
+          occupied.add(k);
+          return [x, y];
+        }
+      }
+      return [4, 3];
+    };
+
+    const occ = new Set<string>(["0,3", `${GRID_W - 1},3`]);
+    const types: ItemType[] = ["ENERGY", "HEAL", "OVERDRIVE"];
+    const items: FieldItem[] = types.map((type) => {
+      const [x, y] = pickOpen(occ);
+      return { x, y, type };
+    });
+
+    const droneCount = Math.random() < 0.55 ? 2 : 1;
+    const drones: HazardDrone[] = Array.from({ length: droneCount }).map((_, idx) => {
+      const [x, y] = pickOpen(occ);
+      return { id: idx + 1, x, y, hp: 20 };
+    });
+
+    return { walls, hazards, items, drones };
+  }
+  return {
+    walls: new Set(["3,2", "5,2", "3,4", "5,4"]),
+    hazards: new Set(["4,3"]),
+    items: [{ x: 4, y: 1, type: "ENERGY" }, { x: 4, y: 5, type: "HEAL" }],
+    drones: [{ id: 1, x: 4, y: 2, hp: 20 }],
+  };
+}
 
 const DIR_DELTA: Record<BotDir, [number, number]> = {
   UP: [0, -1],
@@ -178,18 +241,24 @@ if (me.y < enemy.y) return { op: "MOVE", dir: "DOWN" };
 if (me.y > enemy.y) return { op: "MOVE", dir: "UP" };
 return { op: "WAIT" };`;
 
-const SAMPLE_SNIPER_CODE = `// サンプル：射線が通ったら即レーザー、通らなければBFS迂回＆コア回収！
+const SAMPLE_SNIPER_CODE = `// サンプル：射線が通ったら狙撃、危険床＆ドローンを避けつつアイテム回収！
 const losDir = map.lineOfSight(me.x, me.y, enemy.x, enemy.y);
 if (losDir && me.energy >= 15) {
   return { op: "FIRE", dir: losDir };
 }
-// エネルギー不足なら最寄りのコアへ移動
-if (me.energy < 20 && map.cores.length > 0) {
-  const c = map.cores[0];
-  const d = map.nextStepToward(me.x, me.y, c.x, c.y);
+// HPが減っていたら回復アイテムを優先回収
+const healItem = map.items.find((it) => it.type === "HEAL");
+if (me.hp < 65 && healItem) {
+  const d = map.nextStepToward(me.x, me.y, healItem.x, healItem.y);
   if (d) return { op: "MOVE", dir: d };
 }
-// 相手のX軸かY軸に合わせる位置へBFSで移動
+// EN不足ならエネルギーコアか強化アイテムを回収
+if (me.energy < 25 && map.items.length > 0) {
+  const it = map.items[0];
+  const d = map.nextStepToward(me.x, me.y, it.x, it.y);
+  if (d) return { op: "MOVE", dir: d };
+}
+// 相手に向かってBFSで迂回移動
 const d = map.nextStepToward(me.x, me.y, enemy.x, enemy.y);
 if (d) return { op: "MOVE", dir: d };
 return { op: "WAIT" };`;
@@ -204,12 +273,15 @@ function compileBotCode(source: string): { fn: UserBotFn | null; error: string |
       map: any,
       tick: number
     ) => any;
-    const dummyBot: BotState = { x: 1, y: 3, hp: 100, maxHp: 100, energy: 40, maxEnergy: 100, shield: false, facing: "RIGHT", lastResult: "" };
+    const dummyBot: BotState = { x: 1, y: 3, hp: 100, maxHp: 100, energy: 40, maxEnergy: 100, shield: false, overdrive: false, facing: "RIGHT", lastResult: "" };
     const dummyMap = {
       width: GRID_W,
       height: GRID_H,
       cores: [],
+      items: [],
+      drones: [],
       isWall: () => false,
+      isHazard: () => false,
       lineOfSight: () => null,
       nextStepToward: () => "RIGHT",
     };
@@ -238,25 +310,22 @@ function compileBotCode(source: string): { fn: UserBotFn | null; error: string |
   }
 }
 
-/** Smart competitive rival bot: hunts cores, uses BFS around pillars, aligns shots, and shields when low HP! */
-function runRivalBot(me: BotState, enemy: BotState, walls: Set<string>, cores: CorePickup[], tick: number): BotCommand {
+/** Smart competitive rival bot: hunts items, dodges walls/hazards, and snipes! */
+function runRivalBot(me: BotState, enemy: BotState, walls: Set<string>, items: FieldItem[], tick: number): BotCommand {
   const losDir = hasLineOfSight(walls, me.x, me.y, enemy.x, enemy.y);
-  if (losDir) {
-    // If rival has energy, snipe! Occasionally shield if player also has energy
-    if (me.energy >= 15) {
-      if (me.hp < 40 && enemy.energy >= 15 && tick % 3 === 0) {
-        return { op: "SHIELD" };
-      }
-      return { op: "FIRE", dir: losDir };
-    }
+  if (losDir && me.energy >= 15) {
+    if (me.hp < 40 && enemy.energy >= 15 && tick % 3 === 0) return { op: "SHIELD" };
+    return { op: "FIRE", dir: losDir };
   }
-  // Grab nearby energy core if low energy
-  if (me.energy < 25 && cores.length > 0) {
-    const c = cores[0];
-    const step = bfsNextStep(walls, me.x, me.y, c.x, c.y);
+  const heal = items.find((i) => i.type === "HEAL");
+  if (me.hp < 60 && heal) {
+    const step = bfsNextStep(walls, me.x, me.y, heal.x, heal.y);
     if (step) return { op: "MOVE", dir: step };
   }
-  // Move via BFS toward an aligned firing tile or toward enemy
+  if (me.energy < 25 && items.length > 0) {
+    const step = bfsNextStep(walls, me.x, me.y, items[0].x, items[0].y);
+    if (step) return { op: "MOVE", dir: step };
+  }
   const step = bfsNextStep(walls, me.x, me.y, enemy.x, enemy.y);
   if (step) return { op: "MOVE", dir: step };
   return { op: "WAIT" };
@@ -282,10 +351,9 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
   const [prepSec, setPrepSec] = useState<number>(30);
   const [showRuleModal, setShowRuleModal] = useState<boolean>(false);
 
-  const [wallList] = useState<Array<[number, number]>>(
-    () => ARENA_WALL_LAYOUTS[Math.floor(Math.random() * ARENA_WALL_LAYOUTS.length)]
-  );
-  const wallSet = useMemo(() => new Set(wallList.map(([x, y]) => `${x},${y}`)), [wallList]);
+  const [arenaInit, setArenaInit] = useState(() => generateRandomArena());
+  const wallSet = arenaInit.walls;
+  const hazardSet = arenaInit.hazards;
 
   const [code, setCode] = useState<string>(STARTER_BOT_CODE);
   const [appliedCode, setAppliedCode] = useState<string>(STARTER_BOT_CODE);
@@ -301,6 +369,7 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
     energy: 40,
     maxEnergy: 100,
     shield: false,
+    overdrive: false,
     facing: "RIGHT",
     lastResult: "待機中",
   });
@@ -312,26 +381,27 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
     energy: 40,
     maxEnergy: 100,
     shield: false,
+    overdrive: false,
     facing: "LEFT",
     lastResult: "待機中",
   });
-  const [cores, setCores] = useState<CorePickup[]>([
-    { x: 4, y: 1 },
-    { x: 4, y: 5 },
-  ]);
+  const [items, setItems] = useState<FieldItem[]>(() => arenaInit.items);
+  const [drones, setDrones] = useState<HazardDrone[]>(() => arenaInit.drones);
   const [lasers, setLasers] = useState<LaserFx[]>([]);
-  const [traceLogs, setTraceLogs] = useState<string[]>(["事前プログラミング時間：マップの壁配置を確認してロボットAIを組もう！"]);
+  const [traceLogs, setTraceLogs] = useState<string[]>(["事前プログラミング時間：壁・危険床・お邪魔ドローンを確認してAIを組もう！"]);
   const [wonMatch, setWonMatch] = useState<boolean>(false);
 
   const botFnRef = useRef<UserBotFn>(compileBotCode(STARTER_BOT_CODE).fn!);
   const pRef = useRef(playerBot);
   const rRef = useRef(rivalBot);
-  const coresRef = useRef(cores);
+  const itemsRef = useRef(items);
+  const dronesRef = useRef(drones);
   const tickRef = useRef(0);
 
   useEffect(() => { pRef.current = playerBot; }, [playerBot]);
   useEffect(() => { rRef.current = rivalBot; }, [rivalBot]);
-  useEffect(() => { coresRef.current = cores; }, [cores]);
+  useEffect(() => { itemsRef.current = items; }, [items]);
+  useEffect(() => { dronesRef.current = drones; }, [drones]);
 
   // Load 3D monster portrait icons for the 2D Tactical Grid tiles!
   useEffect(() => {
@@ -409,7 +479,8 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
 
       const p = { ...pRef.current, shield: false };
       const r = { ...rRef.current, shield: false };
-      let curCores = [...coresRef.current];
+      let curItems = [...itemsRef.current];
+      let curDrones = dronesRef.current.map((d) => ({ ...d }));
 
       // Passive energy regen (+4 per tick)
       p.energy = Math.min(p.maxEnergy, p.energy + 4);
@@ -418,14 +489,17 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
       const mapApi = {
         width: GRID_W,
         height: GRID_H,
-        cores: curCores.map((c) => ({ ...c })),
+        cores: curItems.filter((it) => it.type === "ENERGY").map((c) => ({ x: c.x, y: c.y })),
+        items: curItems.map((it) => ({ ...it })),
+        drones: curDrones.map((d) => ({ ...d })),
         isWall: (x: number, y: number) => isWallAt(wallSet, x, y),
+        isHazard: (x: number, y: number) => hazardSet.has(`${x},${y}`),
         lineOfSight: (x1: number, y1: number, x2: number, y2: number) => hasLineOfSight(wallSet, x1, y1, x2, y2),
         nextStepToward: (sx: number, sy: number, tx: number, ty: number) => bfsNextStep(wallSet, sx, sy, tx, ty),
       };
 
       const pCmd = botFnRef.current(p, r, mapApi, nextTick);
-      const rCmd = runRivalBot(r, p, wallSet, curCores, nextTick);
+      const rCmd = runRivalBot(r, p, wallSet, curItems, nextTick);
 
       const tickLasers: LaserFx[] = [];
       let pTrace = "";
@@ -445,7 +519,7 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
         r.lastResult = "シールド展開";
       }
 
-      // 2. Resolve Movement & Wall Collision Feedback
+      // 2. Resolve Movement, Wall Collisions, Hazard Floor Damage & Multi-Type Item Pickups
       const applyMove = (bot: BotState, other: BotState, dir: BotDir, isPlayer: boolean) => {
         bot.facing = dir;
         const [dx, dy] = DIR_DELTA[dir];
@@ -460,13 +534,31 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
         bot.y = ny;
         bot.lastResult = `${dir}へ移動`;
         if (isPlayer) pTrace = `T${nextTick} MOVE ${dir} → (${nx},${ny})`;
-        // Pickup energy core
-        const cIdx = curCores.findIndex((c) => c.x === nx && c.y === ny);
-        if (cIdx !== -1) {
-          curCores.splice(cIdx, 1);
-          bot.energy = Math.min(bot.maxEnergy, bot.energy + 30);
-          bot.lastResult = "コア獲得 +30EN!";
-          if (isPlayer) pTrace += " ★コア獲得+30EN";
+
+        // Hazard trap tile damage!
+        if (hazardSet.has(`${nx},${ny}`)) {
+          bot.hp = Math.max(0, bot.hp - 10);
+          bot.lastResult = "危険床 -10HP!";
+          if (isPlayer) pTrace += " ⚠危険床(-10HP)";
+        }
+
+        // Pickup items (ENERGY / HEAL / OVERDRIVE)
+        const iIdx = curItems.findIndex((it) => it.x === nx && it.y === ny);
+        if (iIdx !== -1) {
+          const picked = curItems.splice(iIdx, 1)[0];
+          if (picked.type === "ENERGY") {
+            bot.energy = Math.min(bot.maxEnergy, bot.energy + 30);
+            bot.lastResult = "コア +30EN!";
+            if (isPlayer) pTrace += " ★コア+30EN";
+          } else if (picked.type === "HEAL") {
+            bot.hp = Math.min(bot.maxHp, bot.hp + 24);
+            bot.lastResult = "回復 +24HP!";
+            if (isPlayer) pTrace += " ★回復+24HP";
+          } else {
+            bot.overdrive = true;
+            bot.lastResult = "出力強化 1.8倍!";
+            if (isPlayer) pTrace += " ★次弾1.8倍!";
+          }
         }
       };
 
@@ -484,7 +576,7 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
         r.lastResult = "待機 (+12EN)";
       }
 
-      // 4. Resolve Laser FIRE with exact Raycast Line-of-Sight!
+      // 4. Resolve Laser FIRE (Can also destroy roaming Hazard Drones for +20EN bonus!)
       const applyFire = (shooter: BotState, target: BotState, dir: BotDir, isPlayer: boolean) => {
         shooter.facing = dir;
         if (shooter.energy < 15) {
@@ -493,6 +585,8 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
           return;
         }
         shooter.energy -= 15;
+        const baseDmg = shooter.overdrive ? 40 : 22;
+        shooter.overdrive = false;
         const ray = traceLaser(wallSet, shooter.x, shooter.y, dir, target.x, target.y);
         tickLasers.push({
           fromX: shooter.x,
@@ -504,7 +598,7 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
           id: Date.now() + (isPlayer ? 1 : 2),
         });
         if (ray.hit) {
-          const dmg = target.shield ? 5 : 22;
+          const dmg = target.shield ? Math.round(baseDmg * 0.25) : baseDmg;
           target.hp = Math.max(0, target.hp - dmg);
           shooter.lastResult = `命中 -${dmg}HP!`;
           if (isPlayer) {
@@ -514,9 +608,25 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
             rHitSound = true;
           }
         } else {
-          shooter.lastResult = ray.hitWall ? "壁に遮られた！" : "空振り！";
-          if (isPlayer) {
-            pTrace = `T${nextTick} FIRE ${dir} → [外れ: ${ray.hitWall ? "射線上に壁あり" : "敵が軸上にいない"}]`;
+          // Check if laser destroyed a roaming hazard drone along the ray!
+          const hitDroneIdx = curDrones.findIndex(
+            (d) =>
+              (d.x === shooter.x && ((dir === "UP" && d.y < shooter.y && d.y >= ray.endY) || (dir === "DOWN" && d.y > shooter.y && d.y <= ray.endY))) ||
+              (d.y === shooter.y && ((dir === "LEFT" && d.x < shooter.x && d.x >= ray.endX) || (dir === "RIGHT" && d.x > shooter.x && d.x <= ray.endX)))
+          );
+          if (hitDroneIdx !== -1) {
+            curDrones.splice(hitDroneIdx, 1);
+            shooter.energy = Math.min(shooter.maxEnergy, shooter.energy + 20);
+            shooter.lastResult = "ドローン撃破 +20EN!";
+            if (isPlayer) {
+              pHitSound = true;
+              pTrace = `T${nextTick} FIRE ${dir} → お邪魔ドローン撃破！(+20EN)`;
+            }
+          } else {
+            shooter.lastResult = ray.hitWall ? "壁に遮られた！" : "空振り！";
+            if (isPlayer) {
+              pTrace = `T${nextTick} FIRE ${dir} → [外れ: ${ray.hitWall ? "射線上に壁あり" : "敵が軸上にいない"}]`;
+            }
           }
         }
       };
@@ -524,13 +634,51 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
       if (pCmd.op === "FIRE") applyFire(p, r, pCmd.dir, true);
       if (rCmd.op === "FIRE" && r.hp > 0) applyFire(r, p, rCmd.dir, false);
 
-      // Respawn energy cores periodically on open tiles
-      if (nextTick % 10 === 0 && curCores.length < 2) {
+      // 5. Roaming Neutral Hazard Drones step randomly every 2 ticks & shock any adjacent/colliding bot!
+      if (nextTick % 2 === 0) {
+        curDrones.forEach((d) => {
+          const dirs: BotDir[] = ["UP", "DOWN", "LEFT", "RIGHT"];
+          for (let t = 0; t < 4; t++) {
+            const dir = dirs[Math.floor(Math.random() * 4)];
+            const [dx, dy] = DIR_DELTA[dir];
+            const nx = d.x + dx;
+            const ny = d.y + dy;
+            if (!isWallAt(wallSet, nx, ny)) {
+              d.x = nx;
+              d.y = ny;
+              break;
+            }
+          }
+          if (d.x === p.x && d.y === p.y) {
+            p.hp = Math.max(0, p.hp - 12);
+            p.lastResult = "ドローン接触 -12HP!";
+            pTrace += " ⚠ドローン妨害(-12HP)";
+          }
+          if (d.x === r.x && d.y === r.y) {
+            r.hp = Math.max(0, r.hp - 12);
+            r.lastResult = "ドローン接触 -12HP!";
+          }
+        });
+      }
+
+      // 6. Periodically spawn random items & replacement drones on open tiles
+      if (nextTick % 8 === 0 && curItems.length < 3) {
+        const pool: ItemType[] = ["ENERGY", "HEAL", "OVERDRIVE"];
         for (let tries = 0; tries < 20; tries++) {
           const cx = 1 + Math.floor(Math.random() * (GRID_W - 2));
           const cy = Math.floor(Math.random() * GRID_H);
-          if (!isWallAt(wallSet, cx, cy) && !(cx === p.x && cy === p.y) && !(cx === r.x && cy === r.y)) {
-            curCores.push({ x: cx, y: cy });
+          if (!isWallAt(wallSet, cx, cy) && !hazardSet.has(`${cx},${cy}`) && !(cx === p.x && cy === p.y) && !(cx === r.x && cy === r.y)) {
+            curItems.push({ x: cx, y: cy, type: pool[Math.floor(Math.random() * pool.length)] });
+            break;
+          }
+        }
+      }
+      if (nextTick % 16 === 0 && curDrones.length < 2) {
+        for (let tries = 0; tries < 20; tries++) {
+          const dx = 2 + Math.floor(Math.random() * (GRID_W - 4));
+          const dy = Math.floor(Math.random() * GRID_H);
+          if (!isWallAt(wallSet, dx, dy) && !(dx === p.x && dy === p.y) && !(dx === r.x && dy === r.y)) {
+            curDrones.push({ id: Date.now(), x: dx, y: dy, hp: 20 });
             break;
           }
         }
@@ -538,7 +686,8 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
 
       setPlayerBot(p);
       setRivalBot(r);
-      setCores(curCores);
+      setItems(curItems);
+      setDrones(curDrones);
       setLasers(tickLasers);
       if (pTrace) {
         setTraceLogs((prev) => [pTrace, ...prev.slice(0, 14)]);
@@ -729,9 +878,12 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setPlayerBot({ x: 0, y: 3, hp: 100, maxHp: 100, energy: 40, maxEnergy: 100, shield: false, facing: "RIGHT", lastResult: "待機中" });
-                  setRivalBot({ x: GRID_W - 1, y: 3, hp: 100, maxHp: 100, energy: 40, maxEnergy: 100, shield: false, facing: "LEFT", lastResult: "待機中" });
-                  setCores([{ x: 4, y: 1 }, { x: 4, y: 5 }]);
+                  const nextArena = generateRandomArena();
+                  setArenaInit(nextArena);
+                  setPlayerBot({ x: 0, y: 3, hp: 100, maxHp: 100, energy: 40, maxEnergy: 100, shield: false, overdrive: false, facing: "RIGHT", lastResult: "待機中" });
+                  setRivalBot({ x: GRID_W - 1, y: 3, hp: 100, maxHp: 100, energy: 40, maxEnergy: 100, shield: false, overdrive: false, facing: "LEFT", lastResult: "待機中" });
+                  setItems(nextArena.items);
+                  setDrones(nextArena.drones);
                   setLasers([]);
                   setPrepSec(30);
                   setPhase("PREP");
@@ -816,7 +968,9 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
                 const x = idx % GRID_W;
                 const y = Math.floor(idx / GRID_W);
                 const wall = wallSet.has(`${x},${y}`);
-                const hasCore = cores.some((c) => c.x === x && c.y === y);
+                const isHazard = hazardSet.has(`${x},${y}`);
+                const item = items.find((it) => it.x === x && it.y === y);
+                const drone = drones.find((d) => d.x === x && d.y === y);
                 const isP = playerBot.x === x && playerBot.y === y;
                 const isR = rivalBot.x === x && rivalBot.y === y;
 
@@ -826,24 +980,48 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
                     className={`border border-slate-700/45 relative flex items-center justify-center ${
                       wall
                         ? "bg-gradient-to-br from-[#5e4d3a] to-[#342a1f] border-[#8c7355]/70 shadow-inner"
+                        : isHazard
+                        ? "bg-gradient-to-br from-orange-950/90 to-rose-950/90 border-orange-500/55"
                         : "bg-[#111b24]"
                     }`}
                   >
-                    {/* Subtle coordinate label */}
-                    {!wall && !isP && !isR && !hasCore && (
+                    {!wall && !isHazard && !isP && !isR && !item && !drone && (
                       <span className="text-[9px] font-mono text-slate-600/70 select-none">
                         {x},{y}
                       </span>
                     )}
 
-                    {/* Energy Core Pickup */}
-                    {hasCore && (
-                      <div className="w-6 h-6 rounded-full bg-gradient-to-br from-yellow-200 via-amber-400 to-orange-500 border-2 border-white shadow-[0_0_12px_rgba(251,191,36,0.9)] animate-pulse" />
+                    {/* Hazard Floor Warning Icon */}
+                    {isHazard && !isP && !isR && !drone && (
+                      <span className="text-[10px] font-mono font-black text-orange-400/90">▲-10</span>
+                    )}
+
+                    {/* Field Item Pickups (ENERGY / HEAL / OVERDRIVE) */}
+                    {item && !isP && !isR && (
+                      <div
+                        className={`w-6 h-6 rounded-full border-2 border-white flex items-center justify-center text-[9px] font-black text-slate-950 animate-pulse ${
+                          item.type === "ENERGY"
+                            ? "bg-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.9)]"
+                            : item.type === "HEAL"
+                            ? "bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.9)]"
+                            : "bg-fuchsia-400 shadow-[0_0_12px_rgba(232,121,249,0.9)]"
+                        }`}
+                        title={item.type}
+                      >
+                        {item.type === "ENERGY" ? "E" : item.type === "HEAL" ? "+" : "×2"}
+                      </div>
+                    )}
+
+                    {/* Roaming Neutral Hazard Drone */}
+                    {drone && !isP && !isR && (
+                      <div className="w-8 h-8 rounded-full bg-gradient-to-br from-rose-500 to-purple-900 border-2 border-rose-200 flex items-center justify-center text-[9px] font-mono font-black text-white shadow-[0_0_12px_rgba(244,63,94,0.9)]">
+                        BOT
+                      </div>
                     )}
 
                     {/* Player Monster Robot */}
                     {isP && (
-                      <div className={`relative w-full h-full flex items-center justify-center ${playerBot.shield ? "ring-2 ring-inset ring-cyan-300 bg-cyan-500/20" : "bg-sky-500/20"}`}>
+                      <div className={`relative w-full h-full flex items-center justify-center ${playerBot.overdrive ? "ring-2 ring-inset ring-fuchsia-300 bg-fuchsia-500/20" : playerBot.shield ? "ring-2 ring-inset ring-cyan-300 bg-cyan-500/20" : "bg-sky-500/20"}`}>
                         {playerThumb ? (
                           <img src={playerThumb} alt="" className="w-[88%] h-[88%] object-contain" />
                         ) : (
@@ -855,7 +1033,7 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
 
                     {/* Rival Monster Robot */}
                     {isR && (
-                      <div className={`relative w-full h-full flex items-center justify-center ${rivalBot.shield ? "ring-2 ring-inset ring-rose-300 bg-rose-500/25" : "bg-rose-500/20"}`}>
+                      <div className={`relative w-full h-full flex items-center justify-center ${rivalBot.overdrive ? "ring-2 ring-inset ring-fuchsia-300 bg-fuchsia-500/20" : rivalBot.shield ? "ring-2 ring-inset ring-rose-300 bg-rose-500/25" : "bg-rose-500/20"}`}>
                         {rivalThumb ? (
                           <img src={rivalThumb} alt="" className="w-[88%] h-[88%] object-contain" />
                         ) : (
@@ -912,8 +1090,8 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
             </div>
           </div>
 
-          <div className="text-center text-xs font-mono text-slate-400 shrink-0">
-            ■ 石柱＝移動＆射線遮断 / ● 黄金コア＝+30EN / レーザー＝射線直線＆15EN消費（22DMG）
+          <div className="text-center text-[11px] font-mono text-slate-400 shrink-0">
+            ■石柱(遮断) / ▲危険床(-10HP) / ●E(+30EN)・+(+24HP)・×2(次弾1.8倍) / BOT(巡回お邪魔敵・撃破で+20EN)
           </div>
         </div>
       </div>
@@ -935,10 +1113,11 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
               <p>・{'{ op: "SHIELD" }'} … 1ターン防御（10EN・ダメージ約80%軽減）</p>
               <p>・{'{ op: "WAIT" }'} … 待機して +12EN 回復</p>
               <p className="text-sky-300 font-sans font-black pt-1">センサー関数 (map)</p>
-              <p>・map.isWall(x, y) … 壁・場外なら true</p>
+              <p>・map.isWall(x, y) … 壁・場外なら true / map.isHazard(x, y) … 危険床(-10HP)</p>
               <p>・map.lineOfSight(x1, y1, x2, y2) … 射線が通る方向文字列 or null</p>
               <p>・map.nextStepToward(sx, sy, tx, ty) … 壁を迂回するBFS最短1手方向</p>
-              <p>・map.cores … 盤面上の黄金コア座標配列 [{'{ x, y }'}]</p>
+              <p>・map.items … アイテム配列 [{'{ x, y, type: "ENERGY"|"HEAL"|"OVERDRIVE" }'}]</p>
+              <p>・map.drones … 巡回お邪魔ドローン配列 [{'{ x, y, hp }'}]（接触-12HP・撃破+20EN）</p>
             </div>
           </div>
         </div>
