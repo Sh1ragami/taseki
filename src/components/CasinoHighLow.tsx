@@ -20,7 +20,7 @@ import {
   pickNextCasinoRepo,
   type CasinoRepoEntry,
 } from "../utils/casinoRepos";
-import { CsLabGames } from "./CsLabGames";
+import { DataStructRush } from "./DataStructRush";
 import { renderMonsterModelThumbnail } from "./MonsterRenderer";
 import { renderSlotSymbolIcons3D } from "../utils/equipment3d";
 import { audio } from "../utils/audio";
@@ -673,8 +673,8 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
               },
             },
             {
-              id: "casino-cslab",
-              label: "論理回路・ビット演算",
+              id: "casino-rush",
+              label: "データ構造ラッシュ",
               x: 84,
               y: 45,
               pin: "/ui/lp-spot-pin-green.png",
@@ -1227,9 +1227,9 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
         </div>
       )}
 
-      {/* ==================== 3. CS LAB: LOGIC GATE MAZE & 8-BIT REGISTER PUZZLE ==================== */}
+      {/* ==================== 3. DATA STRUCTURE RUSH (Puyo/Tetris x Stack/Queue/Heap) ==================== */}
       {activeGame === "QUIZ" && (
-        <CsLabGames
+        <DataStructRush
           isMuted={isMuted}
           onGoldReward={(amount, logMessage) => onGoldChange(amount, logMessage)}
         />
