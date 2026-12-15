@@ -292,12 +292,20 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col justify-between overflow-hidden select-none animate-[fadeIn_0.2s_ease-out]">
-      {/* Bespoke 3D Guild Casino Parlor Background */}
+      {/* Bespoke 3D Guild Casino Background (3-Station Hall Lobby -> Close-up Felt Table!) */}
       <div
-        className="absolute inset-0 bg-cover bg-center"
-        style={{ backgroundImage: "url('/casino-parlor.jpg')" }}
+        className="absolute inset-0 bg-cover bg-center transition-all duration-300"
+        style={{
+          backgroundImage: phase === "HALL" ? "url('/casino-hall.jpg')" : "url('/casino-parlor.jpg')",
+        }}
       />
-      <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-black/25 to-black/70 pointer-events-none" />
+      <div
+        className={`absolute inset-0 pointer-events-none transition-opacity duration-300 ${
+          phase === "HALL"
+            ? "bg-gradient-to-b from-black/30 via-transparent to-black/35"
+            : "bg-gradient-to-b from-black/55 via-black/25 to-black/70"
+        }`}
+      />
 
       {/* Top Header Strip (Clear of Top-Left Global Back Button!) */}
       <div className="relative z-10 pt-4 px-8 flex items-center justify-end gap-3">
@@ -333,7 +341,7 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
               id: "casino-highlow",
               label: "スター ハイ＆ロー",
               x: 50,
-              y: 66,
+              y: 54,
               pin: "/ui/lp-spot-pin.png",
               btnClass: "mf-btn-gold",
               onClick: () => {
@@ -345,10 +353,10 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
             {
               id: "casino-slot",
               label: "ラッキースロット（準備中）",
-              x: 20,
-              y: 48,
+              x: 16,
+              y: 33,
               pin: "/ui/lp-spot-pin-blue.png",
-              btnClass: "mf-btn-blue opacity-85",
+              btnClass: "mf-btn-blue opacity-90",
               onClick: () => {
                 if (!isMuted) audio.playSelect();
                 setHallToast("「ラッキースロット」は近日オープン予定です！");
@@ -357,10 +365,10 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
             {
               id: "casino-langquiz",
               label: "このコード何語？（準備中）",
-              x: 79,
-              y: 48,
+              x: 84,
+              y: 45,
               pin: "/ui/lp-spot-pin-green.png",
-              btnClass: "mf-btn-green opacity-85",
+              btnClass: "mf-btn-green opacity-90",
               onClick: () => {
                 if (!isMuted) audio.playSelect();
                 setHallToast("「このコード何語？」は近日オープン予定です！");
