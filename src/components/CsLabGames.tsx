@@ -166,6 +166,7 @@ interface CsLabGamesProps {
 }
 
 export const CsLabGames: React.FC<CsLabGamesProps> = ({ isMuted, onGoldReward }) => {
+  const [phase, setPhase] = useState<"SETUP" | "PLAYING">("SETUP");
   const [mode, setMode] = useState<"MAZE" | "BIT">("MAZE");
   const [difficulty, setDifficulty] = useState<CsDifficulty>("NORMAL");
   const [showRuleModal, setShowRuleModal] = useState(false);
@@ -270,123 +271,160 @@ export const CsLabGames: React.FC<CsLabGamesProps> = ({ isMuted, onGoldReward })
     }
   };
 
-  const handleChangeDifficulty = (nextDiff: CsDifficulty) => {
-    if (!isMuted) audio.playSelect();
-    setDifficulty(nextDiff);
-    if (mode === "MAZE") startNewMaze(nextDiff);
-    else startNewBit(nextDiff);
+  const handleStartGame = () => {
+    if (!isMuted) audio.playConfirm();
+    if (mode === "MAZE") startNewMaze(difficulty);
+    else startNewBit(difficulty);
+    setPhase("PLAYING");
   };
 
   const wireColor = (bit: number) => (bit === 1 ? "#34d399" : "#334155");
 
   return (
-    <div className="relative z-10 flex-1 flex flex-col px-5 pb-4 pt-1 gap-2.5 w-full max-w-[1240px] mx-auto min-h-0">
-      {/* Compact Zero-Noise Top Control Bar: [Mode Switch] | [Difficulty] | [? Help] */}
-      <div className="flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              if (!isMuted) audio.playSelect();
-              setMode("MAZE");
-            }}
-            className={`px-4 pt-1.5 pb-2.5 text-sm font-black flex items-center gap-1.5 cursor-pointer ${
-              mode === "MAZE" ? "mf-btn-gold" : "mf-btn-blue opacity-75"
-            }`}
-          >
-            <GitBranch className="w-4 h-4" />
-            <span>論理ゲート迷路</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (!isMuted) audio.playSelect();
-              setMode("BIT");
-            }}
-            className={`px-4 pt-1.5 pb-2.5 text-sm font-black flex items-center gap-1.5 cursor-pointer ${
-              mode === "BIT" ? "mf-btn-gold" : "mf-btn-blue opacity-75"
-            }`}
-          >
-            <Cpu className="w-4 h-4" />
-            <span>8-bit ビット演算</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (!isMuted) audio.playSelect();
-              setShowRuleModal(true);
-            }}
-            className="w-8 h-8 rounded-full bg-black/70 hover:bg-amber-400 hover:text-slate-950 border-2 border-amber-300/80 text-amber-200 flex items-center justify-center cursor-pointer transition-colors"
-            title="ルールを見る"
-          >
-            <HelpCircle className="w-4 h-4" />
-          </button>
-        </div>
+    <div className="relative z-10 flex-1 flex flex-col px-6 pb-5 pt-4 gap-3 w-full max-w-[1240px] mx-auto min-h-0">
+      {/* ==================== PHASE 1: SETUP SCREEN (Game & Difficulty Selection Before Starting!) ==================== */}
+      {phase === "SETUP" && (
+        <div className="flex-1 flex items-center justify-center">
+          <div className="w-full max-w-[680px] bg-[#0b1117]/94 border-2 border-amber-400/65 p-8 flex flex-col items-center gap-6 shadow-2xl animate-[fadeIn_0.18s_ease-out]">
+            <div className="flex items-center gap-3">
+              <h2 className="text-2xl md:text-3xl font-black text-amber-100 ps2-text-outline tracking-wider">
+                論理回路・ビット演算
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isMuted) audio.playSelect();
+                  setShowRuleModal(true);
+                }}
+                className="w-8 h-8 rounded-full bg-black/70 hover:bg-amber-400 hover:text-slate-950 border-2 border-amber-300/80 text-amber-200 flex items-center justify-center cursor-pointer transition-colors"
+                title="ルールを見る"
+              >
+                <HelpCircle className="w-4 h-4" />
+              </button>
+            </div>
 
-        {/* Difficulty Selector + Next Random Puzzle */}
-        <div className="flex items-center gap-1.5">
-          {(["EASY", "NORMAL", "HARD"] as CsDifficulty[]).map((d) => (
+            {/* Step 1: Choose Game Mode */}
+            <div className="w-full grid grid-cols-2 gap-4">
+              {([
+                { id: "MAZE", label: "論理ゲート迷路", icon: <GitBranch className="w-6 h-6 text-emerald-300" /> },
+                { id: "BIT", label: "8-bit ビット演算", icon: <Cpu className="w-6 h-6 text-sky-300" /> },
+              ] as const).map((item) => {
+                const active = mode === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (!isMuted) audio.playSelect();
+                      setMode(item.id);
+                    }}
+                    className={`p-5 border-2 flex flex-col items-center gap-2 cursor-pointer transition-all ${
+                      active
+                        ? "bg-amber-950/60 border-amber-300 text-white shadow-[0_0_16px_rgba(251,191,36,0.35)]"
+                        : "bg-slate-900/80 border-slate-600 text-slate-300 hover:border-amber-300/70"
+                    }`}
+                  >
+                    {item.icon}
+                    <span className="text-base font-black">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Step 2: Choose Difficulty */}
+            <div className="w-full grid grid-cols-3 gap-3">
+              {([
+                { id: "EASY", label: "初級", reward: mode === "MAZE" ? "+200G" : "+180G" },
+                { id: "NORMAL", label: "中級", reward: mode === "MAZE" ? "+380G" : "+360G" },
+                { id: "HARD", label: "上級", reward: mode === "MAZE" ? "+620G" : "+600G" },
+              ] as const).map((d) => {
+                const active = difficulty === d.id;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => {
+                      if (!isMuted) audio.playSelect();
+                      setDifficulty(d.id);
+                    }}
+                    className={`py-3 px-4 border-2 flex flex-col items-center gap-0.5 cursor-pointer transition-all ${
+                      active
+                        ? "bg-amber-400 border-amber-100 text-slate-950"
+                        : "bg-slate-900/85 border-slate-600 text-slate-200 hover:border-amber-300"
+                    }`}
+                  >
+                    <span className="text-base font-black">{d.label}</span>
+                    <span className={`text-xs font-mono font-bold ${active ? "text-slate-900" : "text-amber-300"}`}>
+                      報酬 {d.reward}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
             <button
-              key={d}
               type="button"
-              onClick={() => handleChangeDifficulty(d)}
-              className={`px-3.5 py-1.5 text-xs font-black border-2 cursor-pointer transition-all ${
-                difficulty === d
-                  ? "bg-amber-400 border-amber-100 text-slate-950"
-                  : "bg-black/70 border-slate-600 text-slate-300 hover:border-amber-300"
-              }`}
+              onClick={handleStartGame}
+              className="mf-btn-gold px-12 pt-2.5 pb-3.5 text-lg font-black tracking-wider cursor-pointer mt-1"
             >
-              {DIFF_LABELS[d]}
+              チャレンジ開始！
             </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => {
-              if (!isMuted) audio.playSelect();
-              if (mode === "MAZE") startNewMaze(difficulty);
-              else startNewBit(difficulty);
-            }}
-            className="ml-1 px-3 py-1.5 text-xs font-black bg-slate-900/90 hover:bg-slate-800 border-2 border-sky-400/60 text-sky-200 flex items-center gap-1 cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>別問題</span>
-          </button>
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* ==================== PHASE 2: FOCUSED FULL-AREA GAMEPLAY (Zero Top-Left Overlap!) ==================== */}
+      {phase === "PLAYING" && (
+        <>
+          {/* Clean Right-Aligned Minimal Status Bar (Completely clear of Top-Left Back Button!) */}
+          <div className="flex items-center justify-end gap-2.5 shrink-0">
+            <span className="px-3 py-1 bg-black/75 border border-amber-300/45 text-xs font-black text-amber-200">
+              {mode === "MAZE" ? "論理ゲート迷路" : "8-bit ビット演算"} ・ {DIFF_LABELS[difficulty]}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (!isMuted) audio.playSelect();
+                setShowRuleModal(true);
+              }}
+              className="w-7 h-7 rounded-full bg-black/70 hover:bg-amber-400 hover:text-slate-950 border border-amber-300/75 text-amber-200 flex items-center justify-center cursor-pointer"
+              title="ルールを見る"
+            >
+              <HelpCircle className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!isMuted) audio.playSelect();
+                setPhase("SETUP");
+              }}
+              className="px-3 py-1 bg-slate-900/90 hover:bg-slate-800 border border-slate-500 text-xs font-black text-slate-200 cursor-pointer"
+            >
+              設定へ戻る
+            </button>
+          </div>
 
       {/* ==================== WIDE FULL-AREA LOGIC GATE MAZE ==================== */}
       {mode === "MAZE" && (
         <div className="flex-1 min-h-0 grid grid-cols-12 gap-4 bg-[#0b1117]/94 border-2 border-emerald-400/55 p-4 shadow-2xl">
-          {/* LEFT 8 COLS: Spacious Interactive Circuit Board (Zero Clutter!) */}
+          {/* LEFT 8 COLS: Spacious Interactive Circuit Board (Aligned SVG Traces!) */}
           <div className="col-span-8 bg-[#070b10] border border-emerald-500/30 p-6 relative flex items-center justify-between">
-            <svg viewBox="0 0 640 300" className="absolute inset-0 w-full h-full pointer-events-none">
-              <path
-                d={`M 105 ${maze.g1Inputs[0] === 0 ? 60 : maze.g1Inputs[0] === 1 ? 150 : 240} L 205 ${maze.g1Inputs[0] === 0 ? 60 : maze.g1Inputs[0] === 1 ? 150 : 240} L 205 88 L 265 88`}
-                fill="none"
-                stroke={wireColor(inputs[maze.g1Inputs[0]])}
-                strokeWidth="4.5"
-              />
-              <path
-                d={`M 105 ${maze.g1Inputs[1] === 0 ? 60 : maze.g1Inputs[1] === 1 ? 150 : 240} L 185 ${maze.g1Inputs[1] === 0 ? 60 : maze.g1Inputs[1] === 1 ? 150 : 240} L 185 112 L 265 112`}
-                fill="none"
-                stroke={wireColor(inputs[maze.g1Inputs[1]])}
-                strokeWidth="4.5"
-              />
-              <path
-                d={`M 105 ${maze.g2Inputs[0] === 0 ? 60 : maze.g2Inputs[0] === 1 ? 150 : 240} L 170 ${maze.g2Inputs[0] === 0 ? 60 : maze.g2Inputs[0] === 1 ? 150 : 240} L 170 192 L 265 192`}
-                fill="none"
-                stroke={wireColor(inputs[maze.g2Inputs[0]])}
-                strokeWidth="4.5"
-              />
-              <path
-                d={`M 105 ${maze.g2Inputs[1] === 0 ? 60 : maze.g2Inputs[1] === 1 ? 150 : 240} L 220 ${maze.g2Inputs[1] === 0 ? 60 : maze.g2Inputs[1] === 1 ? 150 : 240} L 220 216 L 265 216`}
-                fill="none"
-                stroke={wireColor(inputs[maze.g2Inputs[1]])}
-                strokeWidth="4.5"
-              />
-              <path d="M 375 100 L 430 100 L 430 138 L 470 138" fill="none" stroke={wireColor(liveSignals.g1Out)} strokeWidth="4.5" />
-              <path d="M 375 204 L 430 204 L 430 162 L 470 162" fill="none" stroke={wireColor(liveSignals.g2Out)} strokeWidth="4.5" />
-              <path d="M 565 150 L 605 150" fill="none" stroke={wireColor(liveSignals.outVal)} strokeWidth="5.5" />
+            <svg viewBox="0 0 640 300" preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none">
+              {(() => {
+                const inY = (idx: number) =>
+                  maze.numInputs === 2 ? (idx === 0 ? 75 : 225) : idx === 0 ? 50 : idx === 1 ? 150 : 250;
+                return (
+                  <>
+                    <path d={`M 110 ${inY(maze.g1Inputs[0])} L 200 ${inY(maze.g1Inputs[0])} L 200 66 L 260 66`} fill="none" stroke={wireColor(inputs[maze.g1Inputs[0]])} strokeWidth="4" />
+                    <path d={`M 110 ${inY(maze.g1Inputs[1])} L 182 ${inY(maze.g1Inputs[1])} L 182 88 L 260 88`} fill="none" stroke={wireColor(inputs[maze.g1Inputs[1]])} strokeWidth="4" />
+                    <path d={`M 110 ${inY(maze.g2Inputs[0])} L 164 ${inY(maze.g2Inputs[0])} L 164 212 L 260 212`} fill="none" stroke={wireColor(inputs[maze.g2Inputs[0]])} strokeWidth="4" />
+                    <path d={`M 110 ${inY(maze.g2Inputs[1])} L 218 ${inY(maze.g2Inputs[1])} L 218 234 L 260 234`} fill="none" stroke={wireColor(inputs[maze.g2Inputs[1]])} strokeWidth="4" />
+                    <path d="M 368 75 L 424 75 L 424 138 L 464 138" fill="none" stroke={wireColor(liveSignals.g1Out)} strokeWidth="4" />
+                    <path d="M 368 225 L 424 225 L 424 162 L 464 162" fill="none" stroke={wireColor(liveSignals.g2Out)} strokeWidth="4" />
+                    <path d="M 558 150 L 600 150" fill="none" stroke={wireColor(liveSignals.outVal)} strokeWidth="5" />
+                  </>
+                );
+              })()}
             </svg>
 
             {/* Input Switches */}
@@ -614,6 +652,9 @@ export const CsLabGames: React.FC<CsLabGamesProps> = ({ isMuted, onGoldReward })
       )}
 
       {/* Rule Help Modal (Only shown when clicking `?`!) */}
+        </>
+      )}
+
       {showRuleModal && (
         <div
           onClick={() => setShowRuleModal(false)}
