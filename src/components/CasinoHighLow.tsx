@@ -24,6 +24,7 @@ import {
 } from "../utils/casinoRepos";
 import { pickQuizSet, type CodeQuizQuestion } from "../utils/codeQuizData";
 import { renderMonsterModelThumbnail } from "./MonsterRenderer";
+import { renderSlotSymbolIcons3D } from "../utils/equipment3d";
 import { audio } from "../utils/audio";
 
 interface CasinoHighLowProps {
@@ -180,6 +181,13 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
   const [slotCodeToast, setSlotCodeToast] = useState<string>("");
   const [slotHeat, setSlotHeat] = useState<number>(0.12);
   const [lastBrakeSlip, setLastBrakeSlip] = useState<number | null>(null);
+  const [slotIcons3D, setSlotIcons3D] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (activeGame === "SLOT" && Object.keys(slotIcons3D).length === 0) {
+      setSlotIcons3D(renderSlotSymbolIcons3D());
+    }
+  }, [activeGame]);
 
   const slotTimersRef = useRef<number[]>([]);
   const slotPosRef = useRef<[number, number, number]>([0, 1, 2]);
@@ -1039,8 +1047,12 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
                     }`}
                   >
                     {/* Top Peek Symbol */}
-                    <div className="opacity-35 scale-[0.42] -my-4 pointer-events-none">
-                      {renderSlotIcon(topSym.id, topSym.color)}
+                    <div className="opacity-35 scale-[0.46] -my-4 pointer-events-none">
+                      {slotIcons3D[topSym.id] ? (
+                        <img src={slotIcons3D[topSym.id]} alt="" className="w-16 h-16 object-contain" />
+                      ) : (
+                        renderSlotIcon(topSym.id, topSym.color)
+                      )}
                     </div>
                     {/* Center Payline Active Symbol */}
                     <div
@@ -1048,14 +1060,26 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
                         spinning ? "translate-y-1 scale-90 opacity-85" : "scale-100"
                       }`}
                     >
-                      <div className="scale-90">{renderSlotIcon(midSym.id, midSym.color)}</div>
+                      {slotIcons3D[midSym.id] ? (
+                        <img
+                          src={slotIcons3D[midSym.id]}
+                          alt={midSym.label}
+                          className="w-[62px] h-[62px] object-contain"
+                        />
+                      ) : (
+                        <div className="scale-90">{renderSlotIcon(midSym.id, midSym.color)}</div>
+                      )}
                       <span className="text-[10px] font-black text-amber-100 ps2-text-outline -mt-1">
                         {spinning ? "・・・" : midSym.label}
                       </span>
                     </div>
                     {/* Bottom Peek Symbol */}
-                    <div className="opacity-35 scale-[0.42] -my-4 pointer-events-none">
-                      {renderSlotIcon(botSym.id, botSym.color)}
+                    <div className="opacity-35 scale-[0.46] -my-4 pointer-events-none">
+                      {slotIcons3D[botSym.id] ? (
+                        <img src={slotIcons3D[botSym.id]} alt="" className="w-16 h-16 object-contain" />
+                      ) : (
+                        renderSlotIcon(botSym.id, botSym.color)
+                      )}
                     </div>
                   </div>
                 );

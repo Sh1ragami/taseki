@@ -1299,3 +1299,213 @@ export function renderVerticalArenaBg3D(): string {
   }
 }
 
+let cachedSlotIcons3D: Record<string, string> | null = null;
+
+/**
+ * Renders 6 bespoke sculpted low-poly 3D metallic & jeweled casino slot symbols
+ * (star7, crown, gem, sword, commit, coin) to cached transparent PNG data URLs.
+ */
+export function renderSlotSymbolIcons3D(): Record<string, string> {
+  if (cachedSlotIcons3D) return cachedSlotIcons3D;
+  const result: Record<string, string> = {};
+  try {
+    const size = 160;
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: true,
+    });
+    renderer.setSize(size, size);
+    renderer.setPixelRatio(1);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.28;
+    renderer.setClearColor(0x000000, 0);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
+    camera.position.set(0, 0.9, 13.5);
+    camera.lookAt(0, 0, 0);
+
+    scene.add(new THREE.HemisphereLight(0xfffbeb, 0x1e293b, 1.35));
+    const keyLight = new THREE.DirectionalLight(0xfff3d1, 2.3);
+    keyLight.position.set(8, 12, 14);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.9);
+    rimLight.position.set(-10, -4, 8);
+    scene.add(rimLight);
+
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.65, roughness: 0.22, emissive: 0x78350f, emissiveIntensity: 0.25 });
+    const brightGoldMat = new THREE.MeshStandardMaterial({ color: 0xfde047, metalness: 0.55, roughness: 0.18, emissive: 0xb45309, emissiveIntensity: 0.35 });
+    const rubyMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, metalness: 0.25, roughness: 0.14, emissive: 0x9f1239, emissiveIntensity: 0.45 });
+    const sapphireMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.2, roughness: 0.1, emissive: 0x0284c7, emissiveIntensity: 0.5, flatShading: true });
+    const emeraldMat = new THREE.MeshStandardMaterial({ color: 0x34d399, metalness: 0.25, roughness: 0.15, emissive: 0x047857, emissiveIntensity: 0.5 });
+    const bladeMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, metalness: 0.78, roughness: 0.18, emissive: 0xec4899, emissiveIntensity: 0.18 });
+    const bronzeMat = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.6, roughness: 0.3 });
+
+    const renderGroup = (id: string, build: () => THREE.Group) => {
+      const g = build();
+      scene.add(g);
+      renderer.clear();
+      renderer.render(scene, camera);
+      result[id] = renderer.domElement.toDataURL("image/png");
+      scene.remove(g);
+      g.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          (obj as THREE.Mesh).geometry.dispose();
+        }
+      });
+    };
+
+    // 1. star7: Sculpted 3D Beveled Golden Star
+    renderGroup("star7", () => {
+      const g = new THREE.Group();
+      const shape = new THREE.Shape();
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 === 0 ? 3.2 : 1.38;
+        const a = (i * Math.PI) / 5 - Math.PI / 2;
+        if (i === 0) shape.moveTo(Math.cos(a) * r, -Math.sin(a) * r);
+        else shape.lineTo(Math.cos(a) * r, -Math.sin(a) * r);
+      }
+      shape.closePath();
+      const geom = new THREE.ExtrudeGeometry(shape, { depth: 0.85, bevelEnabled: true, bevelThickness: 0.32, bevelSize: 0.24, bevelSegments: 2 });
+      geom.center();
+      const star = new THREE.Mesh(geom, brightGoldMat);
+      g.add(star);
+      const centerGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.75, 0), rubyMat);
+      centerGem.position.z = 0.72;
+      g.add(centerGem);
+      g.rotation.set(0.14, 0.28, 0);
+      return g;
+    });
+
+    // 2. crown: Sculpted Royal 3D Jeweled Crown
+    renderGroup("crown", () => {
+      const g = new THREE.Group();
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.0, 1.35, 16), goldMat);
+      band.position.y = -0.85;
+      g.add(band);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(2.18, 0.24, 10, 24), brightGoldMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = -1.45;
+      g.add(rim);
+      for (let i = 0; i < 5; i++) {
+        const ang = (i / 5) * Math.PI * 2;
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.68, 2.0, 6), brightGoldMat);
+        spike.position.set(Math.cos(ang) * 1.95, 0.65, Math.sin(ang) * 1.95);
+        g.add(spike);
+        const orb = new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 10), i % 2 === 0 ? rubyMat : sapphireMat);
+        orb.position.set(Math.cos(ang) * 1.95, 1.72, Math.sin(ang) * 1.95);
+        g.add(orb);
+      }
+      const frontRuby = new THREE.Mesh(new THREE.OctahedronGeometry(0.52, 0), rubyMat);
+      frontRuby.position.set(0, -0.82, 2.22);
+      g.add(frontRuby);
+      g.rotation.set(0.22, 0.2, 0);
+      return g;
+    });
+
+    // 3. gem: Faceted Sapphire Diamond Crystal
+    renderGroup("gem", () => {
+      const g = new THREE.Group();
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 2.65, 1.1, 8), sapphireMat);
+      top.position.y = 1.15;
+      g.add(top);
+      const bot = new THREE.Mesh(new THREE.ConeGeometry(2.65, 2.85, 8), sapphireMat);
+      bot.rotation.x = Math.PI;
+      bot.position.y = -0.82;
+      g.add(bot);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.75, 0.14, 8, 24), brightGoldMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.6;
+      g.add(ring);
+      g.rotation.set(0.24, 0.38, -0.1);
+      return g;
+    });
+
+    // 4. sword: Crossed Fantasy 3D Rune Swords
+    renderGroup("sword", () => {
+      const g = new THREE.Group();
+      const makeSword = (rotZ: number, zOff: number) => {
+        const sg = new THREE.Group();
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.68, 4.4, 0.22), bladeMat);
+        blade.position.y = 0.7;
+        sg.add(blade);
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.48, 1.0, 4), bladeMat);
+        tip.rotation.y = Math.PI / 4;
+        tip.position.y = 3.38;
+        sg.add(tip);
+        const guard = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.42, 0.48), goldMat);
+        guard.position.y = -1.5;
+        sg.add(guard);
+        const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 1.2, 8), bronzeMat);
+        grip.position.y = -2.25;
+        sg.add(grip);
+        const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 10), rubyMat);
+        pommel.position.y = -2.95;
+        sg.add(pommel);
+        sg.rotation.z = rotZ;
+        sg.position.z = zOff;
+        return sg;
+      };
+      g.add(makeSword(0.68, 0.2));
+      g.add(makeSword(-0.68, -0.2));
+      g.rotation.set(0.12, 0.22, 0);
+      return g;
+    });
+
+    // 5. commit: Emerald Crystal Git-Commit Node
+    renderGroup("commit", () => {
+      const g = new THREE.Group();
+      const core = new THREE.Mesh(new THREE.OctahedronGeometry(1.75, 1), emeraldMat);
+      g.add(core);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.28, 10, 24), brightGoldMat);
+      g.add(ring);
+      const rodL = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 1.8, 10), goldMat);
+      rodL.rotation.z = Math.PI / 2;
+      rodL.position.x = -2.65;
+      g.add(rodL);
+      const rodR = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 1.8, 10), goldMat);
+      rodR.rotation.z = Math.PI / 2;
+      rodR.position.x = 2.65;
+      g.add(rodR);
+      g.rotation.set(0.2, 0.3, 0);
+      return g;
+    });
+
+    // 6. coin: Stacked Gleaming Gold Casino Coins
+    renderGroup("coin", () => {
+      const g = new THREE.Group();
+      const positions: [number, number, number, number][] = [
+        [-0.75, -1.25, 0.2, 0.0],
+        [-0.75, -0.55, 0.2, 0.1],
+        [-0.75, 0.15, 0.2, -0.05],
+        [1.05, -0.85, -0.25, 0.08],
+        [1.05, -0.15, -0.25, -0.06],
+        [0.1, 1.25, 0.45, 0.35],
+      ];
+      positions.forEach(([x, y, z, rz]) => {
+        const c = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.55, 0.5, 20), brightGoldMat);
+        c.position.set(x, y, z);
+        c.rotation.z = rz;
+        g.add(c);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.1, 8, 24), goldMat);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.set(x, y + 0.22, z);
+        rim.rotation.y = rz;
+        g.add(rim);
+      });
+      g.rotation.set(0.32, 0.25, 0);
+      return g;
+    });
+
+    [goldMat, brightGoldMat, rubyMat, sapphireMat, emeraldMat, bladeMat, bronzeMat].forEach((m) => m.dispose());
+    renderer.dispose();
+    cachedSlotIcons3D = result;
+  } catch {
+    // fallback gracefully
+  }
+  return result;
+}
+
+
