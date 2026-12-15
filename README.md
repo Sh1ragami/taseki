@@ -1,69 +1,150 @@
 <div align="center">
-  
-<img width="500" alt="title" src="https://github.com/user-attachments/assets/1b91e8f7-b7a0-4726-b80b-1c09345d0d70" />
 
-</div>
+<img width="760" alt="RepoFarm Title" src="docs/media/01_title.jpg" />
 
-<br>
-<div align="center">
-  
+# RepoFarm
+
+**GitHubリポジトリを3Dモンスターとして召喚・育成し、60秒コード探索デュエルやギルドカジノで遊ぶ「モンスターファーム風」開発者向けデスクトップゲーム**
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?logo=tauri&logoColor=white)](https://tauri.app/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-7-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
+[![Three.js](https://img.shields.io/badge/Three.js-3D-000000?logo=threedotjs&logoColor=white)](https://threejs.org/)
+
+### [ブラウザですぐ試せるデモサイトはこちら](https://taseki.vercel.app/)
+<sub>※デスクトップ版（Tauri）ではローカルGitスキャン・高速描画などの全機能が利用できます</sub>
 
 </div>
-
-<br>
-<div align="center">
-  
- ## [ブラウザですぐ試せるデモサイトはこちら](https://taseki.vercel.app/) 
-  
- ※一部機能に制限あり
-</div>
-<br>
-
-RepoFarm は、GitHub リポジトリからモンスターを生成・育成し、対戦を通じて自分のプロジェクトをアピールできる「モンスターファーム風」のデスクトップゲームアプリです。
-<img width="1920" height="1080" alt="16" src="https://github.com/user-attachments/assets/1c6a8d2d-ec17-427c-9f2a-3f1193e38fcc" />
-
-<br>
 
 ---
 
 ## コンセプト
 
-日々の開発作業をゲーム感覚でより楽しくし、自身の作成したリポジトリの認知度を高めることを目指して開発されました。
+日々の開発作業をゲーム感覚で楽しく続け、作ったリポジトリや気になるOSSとの出会いを広げることを目指して開発しました。
 
-- **開発体験のゲーム化**: コミットやリポジトリの成長がモンスターのステータスに反映され、モチベーション向上を支援します。
-- **対戦によるプロジェクト宣伝**: 他の開発者とのモンスター対戦を通じて、自分のリポジトリやオープンソースプロジェクトをエンターテインメントとして紹介・拡散できます。
+- **開発体験のゲーミフィケーション**: 普段の Git コミット・PR をスキルツリー形式で修練に反映し、ゴールド・人気度・3D装備・必殺技を解放できます。
+- **実力勝負の60秒コード探索デュエル**: VS Code 風エディタで未知の公開OSSリポジトリへ潜入し、60秒以内にコードの中枢や改善箇所を見つけ出す競技バトル。育成差による不公平をなくし、純粋な読解力・探索力で勝負します。
+- **カジュアルに遊べるギルドカジノ**: スター数当て「ハイ＆ロー」、3リール「ラッキースロット」、4択「このコード何語？」の3つのミニゲームで息抜きしながらOSS知識やゴールドを獲得できます。
 
+---
+
+## プレイ映像（GIF / 動画）
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/media/demo_battle.gif" alt="60秒コード探索デュエル" width="100%" />
+      <br />
+      <b>OZアリーナ：60秒コード探索デュエル</b>
+      <br />
+      <sub><a href="docs/media/demo_battle.mp4">フル動画（MP4）を見る</a></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/media/demo_wardrobe.gif" alt="3Dきせかえ＆ショップ" width="100%" />
+      <br />
+      <b>3D装備ショップ＆きせかえ・必殺技</b>
+      <br />
+      <sub><a href="docs/media/demo_wardrobe.mp4">フル動画（MP4）を見る</a></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/media/demo_summon.gif" alt="円盤石の神殿 召喚" width="100%" />
+      <br />
+      <b>円盤石の神殿：リポジトリ召喚</b>
+      <br />
+      <sub><a href="docs/media/demo_summon.mp4">フル動画（MP4）を見る</a></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/media/demo_ranch.gif" alt="マイ牧場＆スキルツリー修練" width="100%" />
+      <br />
+      <b>マイ牧場＆コミット・スキルツリー修練</b>
+      <br />
+      <sub><a href="docs/media/demo_ranch.mp4">フル動画（MP4）を見る</a></sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## 主な機能
 
-- **リポジトリからモンスターを生成**
-  GitHub リポジトリの各種データやメトリクスを解析し、独自のパラメータを持ったモンスターを生成します。
+### 1. 円盤石の神殿（リポジトリ召喚＆モンスター管理）
+ローカルの Git リポジトリや GitHub リポジトリを解析し、主要言語や規模に応じて3Dモンスターを召喚します。新しいモンスターを召喚しても前の相棒は自動で「控え（冬眠）」に保存され、いつでも交代できます。
+
 <table>
   <tr>
-    <td align="center" valign="middle">
-      <img src="https://github.com/user-attachments/assets/f53324d2-c8fe-4f2b-b3d2-4b100dd4de57" height="250px">
-      <br><sub>生成モデル</sub>
+    <td align="center" width="50%">
+      <img src="docs/media/10_summon_altar.jpg" alt="円盤石の祭壇" width="100%" />
+      <br /><sub>円盤石の祭壇での召喚演出</sub>
     </td>
-    <td align="center" valign="middle">
-      <img src="https://github.com/user-attachments/assets/8e23ca06-655d-4cb9-ba91-ee4b2bdd028c" height="250px">
-      <br><sub>実装済みモンスター</sub>
+    <td align="center" width="50%">
+      <img src="docs/media/02_ranch.jpg" alt="マイ牧場" width="100%" />
+      <br /><sub>マイ牧場（3D装備をまとった相棒）</sub>
     </td>
   </tr>
 </table>
 
+### 2. コミット／PR スキルツリー修練
+実際の開発履歴（コミット・Pull Request）を辿ってスキルツリーを解放します。修練を進めることで **ゴールド・宣伝力・専用3D装備・必殺技スタイル（全5種）** がアンロックされます。
 
-- **モンスターの育成**
-  生成したモンスターのトレーニングや強化を行い、対戦に向けたパラメータ調整を行います。
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/media/07_skill_tree.jpg" alt="スキルツリー修練" width="100%" />
+      <br /><sub>コミット・PR連動スキルツリー</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/media/09_promotion.jpg" alt="宣伝掲示板" width="100%" />
+      <br /><sub>宣伝掲示板＆ブリーダー証カード</sub>
+    </td>
+  </tr>
+</table>
 
-- **対戦システム (未実施)**
-  他リポジトリから生まれしモンスターたちとバトルを行い、リポジトリの強さや魅力をアピールできます。
+### 3. 3D装備ショップ＆きせかえ・必殺技カスタム
+街の **「ショップ・コルト」** では毎週品揃えが入れ替わる3D装備（頭・顔・背中オーラ 全36種）を購入できます。牧場小屋の **「きせかえ」** では360°回転プレビューしながら装備の着脱や、戦闘用 **必殺技スタイル（5種）** の実演・付け替えが可能です。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/media/05_wardrobe.jpg" alt="きせかえ" width="100%" />
+      <br /><sub>きせかえ（3D装備＆必殺技プレビュー）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/media/06_shop.jpg" alt="ショップ・コルト" width="100%" />
+      <br /><sub>ショップ・コルト（週替わり3D装備）</sub>
+    </td>
+  </tr>
+</table>
+
+### 4. OZアリーナ（60秒コード探索デュエル）
+ランダムな公開OSSや指定リポジトリへ潜入し、VS Code風エディタで「コア中枢」「改善スポット」「技術スタック」の3ターゲットを60秒以内に撃破する対戦モードです。右側の3D闘技場ではモンスター同士がリアルタイムに攻防を繰り広げ、試合終了後にはアニメ風トドメカットインと **READMEリーディング＆Star交流タイム** が用意されています。
+
+<div align="center">
+  <img src="docs/media/08_arena_battle.jpg" alt="OZアリーナ 60秒コード探索デュエル" width="90%" />
+</div>
+
+### 5. 街の広場＆ギルドカジノ（3種のカジュアルミニゲーム）
+街エリアの **「ギルドカジノ」** に入ると、3Dカジノフロア内の各ゲーム台から3種類のカジュアルゲームを遊べます。
+
+- **スター ハイ＆ロー**: 実在する36種の有名OSSリポジトリのGitHubスター数が多いか少ないかを2択で予想。連勝ダブルアップ＆精算の駆け引きが楽しめます。
+- **ラッキースロット**: 3リール回転スロット。3つ揃いで最大25倍、2つ揃いでも1.5倍のゴールドを獲得できます。
+- **このコード何語？**: 短いコード断片を見て12言語の中から4択で当てる全5問のスピードクイズ（解説付き）。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/media/03_town_square.jpg" alt="街の広場" width="100%" />
+      <br /><sub>街エリア（ショップ・ギルドカジノ・神殿）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/media/04_casino_hall.jpg" alt="ギルドカジノ" width="100%" />
+      <br /><sub>ギルドカジノ（スロット・ハイ＆ロー・言語クイズ）</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -71,12 +152,13 @@ RepoFarm は、GitHub リポジトリからモンスターを生成・育成し�
 
 | 分類 | 使用技術 / ツール |
 | :--- | :--- |
-| **Framework** | Tauri v2 (Rust) |
-| **Frontend** | React 19, TypeScript |
-| **Build Tool** | Vite 7 |
+| **Desktop Framework** | Tauri v2 (Rust) |
+| **Frontend** | React 19, TypeScript 5.8 |
+| **Build Tool** | Vite 7 (Code Splitting / Lazy Loading) |
 | **Styling** | Tailwind CSS v4 |
-| **3D / Rendering** | Three.js |
-| **UI Components** | Lucide React |
+| **3D / Rendering** | Three.js (GLB 3Dモンスター＆プロシージャル3D装備) |
+| **Audio** | Web Audio API (`AudioBuffer` ゼロ遅延SFX) + 空間BGM管理 |
+| **Icons / Effects** | Lucide React, canvas-confetti |
 
 ---
 
