@@ -276,7 +276,7 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
 
   const handleGuess = (guess: "HIGH" | "LOW") => {
     if (hlPhase !== "PLAYING") return;
-    if (!isMuted) audio.playSelect();
+    if (!isMuted) audio.playCasinoCardFlip();
     setLastGuess(guess);
     setHlPhase("REVEALING");
 
@@ -304,14 +304,14 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
               localStorage.setItem(BEST_STREAK_KEY, String(nextS));
             } catch {}
           }
-          if (!isMuted) audio.playCoin();
+          if (!isMuted) audio.playCasinoCoins();
           if (nextS >= 3) {
             confetti({ particleCount: 45, spread: 65, origin: { y: 0.62 }, colors: ["#fde047", "#34d399", "#38bdf8"] });
           }
           setStatusBanner(`${nextS}連勝！ 配当 ×${getMultiplierForStreak(nextS).toFixed(1)}`);
           setHlPhase("WIN_CHOICE");
         } else {
-          if (!isMuted) audio.playError();
+          if (!isMuted) audio.playCasinoLose();
           setStatusBanner(betAmount > 0 ? `残念！ ${betAmount.toLocaleString()}G を失った…` : "残念！ ここで連勝ストップ");
           setHlPhase("BUST");
         }
@@ -321,7 +321,7 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
   };
 
   const handleDoubleUp = () => {
-    if (!isMuted) audio.playSelect();
+    if (!isMuted) audio.playCasinoCardFlip();
     const nextRight = pickNextCasinoRepo(rightRepo, recentNames.slice(-10));
     setLeftRepo(rightRepo);
     setRightRepo(nextRight);
@@ -335,7 +335,7 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
   const handleCashOut = () => {
     if (streak <= 0) return;
     const payout = currentPayout;
-    if (!isMuted) audio.playFanfare();
+    if (!isMuted) audio.playCasinoJackpot();
     confetti({ particleCount: 75, spread: 75, origin: { y: 0.58 }, colors: ["#fde047", "#f59e0b", "#34d399"] });
     onGoldChange(payout, `ギルドカジノ「スター ハイ＆ロー」で${streak}連勝！ +${payout.toLocaleString()}G を獲得！`);
     setStatusBanner(`精算完了！ +${payout.toLocaleString()}G を獲得！`);
@@ -357,7 +357,7 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
       const sym = SLOT_SYMBOLS[r0];
       const win = stake * sym.mult3;
       setSlotWinFlash(true);
-      if (!isMuted) audio.playFanfare();
+      if (!isMuted) audio.playCasinoJackpot();
       confetti({
         particleCount: sym.id === "star7" ? 120 : 75,
         spread: 85,
@@ -369,11 +369,11 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
     } else if (r0 === r1 || r1 === r2 || r0 === r2) {
       const win = Math.round(stake * 1.5);
       setSlotWinFlash(true);
-      if (!isMuted) audio.playCoin();
+      if (!isMuted) audio.playCasinoCoins();
       onGoldChange(win);
       setSlotMessage(`2揃いボーナス（×1.5） +${win.toLocaleString()}G！`);
     } else {
-      if (!isMuted) audio.playError();
+      if (!isMuted) audio.playCasinoLose();
       setSlotMessage("ハズレ… もう一度レバーを引こう！");
     }
   };
@@ -396,7 +396,7 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
   const handleStopReel = (reelIdx: 0 | 1 | 2, _useManualSymbol = false) => {
     if (slotStoppedRef.current[reelIdx]) return;
     slotStoppedRef.current[reelIdx] = true;
-    if (!isMuted) audio.playSelect();
+    if (!isMuted) audio.playCasinoReelStop();
 
     // Real physical inertia + thermal brake-pad jitter -> impossible to cheese to 100%, yet predictive math boosts EV!
     const curPos = slotPosRef.current[reelIdx];
@@ -442,7 +442,7 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
     clearSlotTimers();
     setLeverPulled(true);
     window.setTimeout(() => setLeverPulled(false), 380);
-    if (!isMuted) audio.playDoorOpen();
+    if (!isMuted) audio.playCasinoLever();
 
     onGoldChange(-slotBet);
     slotStakeRef.current = slotBet;
@@ -547,9 +547,9 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
     const correct = choice === q.language;
     if (correct) {
       setQuizScore((s) => s + 1);
-      if (!isMuted) audio.playCoin();
+      if (!isMuted) audio.playCasinoCoins();
     } else {
-      if (!isMuted) audio.playError();
+      if (!isMuted) audio.playCasinoLose();
     }
     setQuizPhase("FEEDBACK");
   };
@@ -999,12 +999,15 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
             </div>
           )}
 
-          {/* CABINET TOP MARQUEE TITLE & WIN STATUS (Inside crimson-gold crest y=14%..24%) */}
-          <div className="absolute left-1/2 -translate-x-1/2 top-[13.5%] w-[30%] text-center pointer-events-none">
+          {/* CABINET TOP MARQUEE TITLE (Carved Gilded Lettering Centered Cleanly Inside Crimson Crest!) */}
+          <div className="absolute left-1/2 -translate-x-1/2 top-[15.4%] w-[26%] text-center pointer-events-none">
             <div
-              className={`text-xl md:text-2xl font-black tracking-widest ps2-text-outline transition-all ${
-                slotWinFlash ? "text-yellow-200 scale-110" : "text-amber-100"
+              className={`text-lg md:text-xl font-black tracking-[0.16em] text-transparent bg-clip-text bg-gradient-to-b from-[#fff8d6] via-[#f7c959] to-[#b57214] transition-transform duration-150 ${
+                slotWinFlash ? "scale-110 brightness-125" : ""
               }`}
+              style={{
+                filter: "drop-shadow(0 2px 2px rgba(24,8,4,0.95))",
+              }}
             >
               {isSlotReach ? "リーチ！！" : "ラッキースロット"}
             </div>
@@ -1071,42 +1074,93 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
             <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[2px] bg-amber-300/65 pointer-events-none" />
           </div>
 
-          {/* INTERACTIVE PULL-DOWN BRASS LEVER ON RIGHT SIDE OF CABINET (x=70.2%, y=29%) */}
+          {/* INTERACTIVE SHADED BRASS & RUBY-ORB MECHANICAL LEVER BOLTED FLUSH TO CABINET RIGHT SIDE */}
           <button
             type="button"
             disabled={isSlotBusy || slotBet > gold}
             onClick={handleSpinSlot}
-            className={`absolute left-[69.8%] top-[27%] w-[78px] h-[190px] pointer-events-auto flex flex-col items-center justify-end group ${
-              isSlotBusy || slotBet > gold ? "cursor-not-allowed opacity-75" : "cursor-pointer"
+            className={`absolute left-[68.4%] top-[24%] w-[108px] h-[220px] pointer-events-auto group ${
+              isSlotBusy || slotBet > gold ? "cursor-not-allowed opacity-85" : "cursor-pointer"
             }`}
             title="レバーを引いてスピン！"
           >
-            {/* Brass Side Socket Attached to Cabinet */}
-            <div className="absolute left-0 bottom-[26px] w-7 h-12 rounded-r-lg bg-gradient-to-b from-amber-300 via-amber-600 to-amber-900 border-2 border-amber-200/80 shadow-lg" />
-            {/* Pivoting Metallic Lever Arm + Glossy Crimson Ruby Ball */}
-            <div
-              className="relative flex flex-col items-center origin-bottom transition-transform duration-300 ease-out"
-              style={{
-                transform: leverPulled
-                  ? "translateX(14px) translateY(58px) scaleY(0.52) rotate(16deg)"
-                  : "translateX(14px) translateY(-10px) scaleY(1) rotate(0deg)",
-              }}
-            >
-              {/* Glossy Ruby Handle Ball */}
-              <div className="w-12 h-12 rounded-full bg-gradient-to-br from-rose-300 via-red-600 to-rose-950 border-2 border-amber-200/85 shadow-[0_6px_16px_rgba(0,0,0,0.85)] group-hover:brightness-115 flex items-center justify-center">
-                <div className="w-3.5 h-3.5 rounded-full bg-white/55 -translate-x-2 -translate-y-2" />
-              </div>
-              {/* Polished Brass Shaft */}
-              <div className="w-3.5 h-24 bg-gradient-to-r from-amber-200 via-amber-400 to-amber-800 border-x border-amber-950 shadow-md" />
-            </div>
-            <span className="mt-1 px-2.5 py-0.5 bg-black/80 border border-amber-300/70 text-[11px] font-black text-amber-200 whitespace-nowrap">
-              {isSlotBusy ? "回転中" : "レバーを引く"}
-            </span>
+            <svg viewBox="0 0 110 220" className="w-full h-full overflow-visible">
+              <defs>
+                <linearGradient id="brassFlange" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#4a2c0c" />
+                  <stop offset="35%" stopColor="#d9a13b" />
+                  <stop offset="70%" stopColor="#f8df8c" />
+                  <stop offset="100%" stopColor="#7a4c14" />
+                </linearGradient>
+                <linearGradient id="brassRod" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#7c4e12" />
+                  <stop offset="35%" stopColor="#fff0b3" />
+                  <stop offset="68%" stopColor="#d4962a" />
+                  <stop offset="100%" stopColor="#5c360a" />
+                </linearGradient>
+                <radialGradient id="rubyOrb" cx="34%" cy="30%" r="68%">
+                  <stop offset="0%" stopColor="#ffd1dc" />
+                  <stop offset="28%" stopColor="#ef233c" />
+                  <stop offset="72%" stopColor="#9b0c22" />
+                  <stop offset="100%" stopColor="#3d040e" />
+                </radialGradient>
+              </defs>
+
+              {/* Bolted Brass Socket Flange Flush Against Cabinet Wall */}
+              <path
+                d="M 2 142 L 26 142 Q 36 142 36 154 L 36 184 Q 36 196 26 196 L 2 196 Z"
+                fill="url(#brassFlange)"
+                stroke="#3a2008"
+                strokeWidth="2.5"
+              />
+              <circle cx="11" cy="153" r="3" fill="#4a2b09" />
+              <circle cx="11" cy="185" r="3" fill="#4a2b09" />
+              <ellipse cx="35" cy="169" rx="8" ry="15" fill="#2b1706" stroke="#c89232" strokeWidth="2" />
+
+              {/* Pivoting Curved Elbow Brass Arm + Faceted Ruby Handle */}
+              <g
+                style={{
+                  transformOrigin: "35px 169px",
+                  transition: "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)",
+                  transform: leverPulled ? "scaleY(0.58) translateY(58px) rotate(14deg)" : "rotate(0deg)",
+                }}
+              >
+                {/* Horizontal Elbow Out from Socket + Vertical Brass Shaft */}
+                <path
+                  d="M 32 169 L 62 169 Q 72 169 72 157 L 72 56"
+                  fill="none"
+                  stroke="#3b2108"
+                  strokeWidth="15"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M 32 169 L 62 169 Q 72 169 72 157 L 72 56"
+                  fill="none"
+                  stroke="url(#brassRod)"
+                  strokeWidth="10"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                {/* Brass Collar Ring Below Orb */}
+                <rect x="61" y="54" width="22" height="9" rx="3" fill="url(#brassFlange)" stroke="#3b2108" strokeWidth="1.5" />
+                {/* Glossy Ruby Handle Sphere */}
+                <circle
+                  cx="72"
+                  cy="36"
+                  r="23"
+                  fill="url(#rubyOrb)"
+                  stroke="#f6cf6b"
+                  strokeWidth="2.2"
+                  className="group-hover:brightness-115 transition-all"
+                />
+                <ellipse cx="64" cy="27" rx="7" ry="4.5" transform="rotate(-28 64 27)" fill="#ffffff" opacity="0.55" />
+              </g>
+            </svg>
           </button>
 
-          {/* CABINET CONTROL DECK (x=31%..69%, y=60.5%..72%): 3 Manual STOP Buttons + Bet Chips */}
-          <div className="absolute left-[32%] top-[59.8%] w-[36%] flex flex-col items-center gap-2 pointer-events-auto">
-            {/* 3 Physical Arcade STOP Buttons (Press to stop each reel manually!) */}
+          {/* CABINET CONTROL DECK (x=31%..69%, y=60.5%..72%): 3 Brass-Framed Arcade STOP Buttons + Bet Chips */}
+          <div className="absolute left-[32%] top-[60.2%] w-[36%] flex flex-col items-center gap-2 pointer-events-auto">
             <div className="grid grid-cols-3 gap-4 w-[82%]">
               {([0, 1, 2] as const).map((rIdx) => {
                 const canStop = reelSpinning[rIdx];
@@ -1116,10 +1170,10 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
                     type="button"
                     disabled={!canStop}
                     onClick={() => handleStopReel(rIdx, true)}
-                    className={`py-1.5 text-xs font-black tracking-wider border-2 rounded-sm transition-all shadow-md ${
+                    className={`py-1.5 text-xs font-black tracking-widest border-2 rounded-sm transition-all shadow-[0_3px_0_rgba(20,10,4,0.9)] ${
                       canStop
-                        ? "bg-gradient-to-b from-rose-500 to-red-700 hover:from-rose-400 hover:to-red-600 border-amber-200 text-white cursor-pointer active:translate-y-0.5"
-                        : "bg-stone-800/90 border-stone-600 text-stone-500 cursor-default"
+                        ? "bg-gradient-to-b from-rose-500 via-red-600 to-rose-900 hover:brightness-115 border-[#f3c969] text-amber-50 cursor-pointer active:translate-y-0.5"
+                        : "bg-gradient-to-b from-[#3b2a1c] to-[#21160e] border-[#785930]/70 text-[#8a7052] cursor-default"
                     }`}
                   >
                     STOP
@@ -1128,7 +1182,6 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
               })}
             </div>
 
-            {/* Bet Selector Row + Quick Spin Button on Control Deck */}
             <div className="flex items-center justify-center gap-1.5 mt-1">
               {SLOT_BETS.map((amt) => {
                 const disabled = isSlotBusy || amt > gold;
@@ -1146,8 +1199,8 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
                       disabled
                         ? "bg-stone-900/70 border-stone-700 text-stone-500 cursor-not-allowed"
                         : active
-                        ? "bg-amber-400 border-amber-100 text-slate-950 cursor-pointer"
-                        : "bg-black/75 border-amber-400/50 text-amber-100 hover:border-amber-300 cursor-pointer"
+                        ? "bg-gradient-to-b from-amber-300 to-amber-500 border-amber-100 text-slate-950 cursor-pointer shadow"
+                        : "bg-[#1a1109]/90 border-[#9c7233] text-amber-100 hover:border-amber-300 cursor-pointer"
                     }`}
                   >
                     {amt}G
@@ -1157,8 +1210,8 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
             </div>
           </div>
 
-          {/* BOTTOM STATUS MESSAGE OVER COIN TRAY AREA */}
-          <div className="absolute left-1/2 -translate-x-1/2 bottom-[2.5%] bg-black/82 border border-amber-300/60 px-6 py-1.5 text-sm md:text-base font-black text-amber-200 ps2-text-outline whitespace-nowrap pointer-events-none">
+          {/* BOTTOM STATUS TEXT (Clean Warm Engraved Banner) */}
+          <div className="absolute left-1/2 -translate-x-1/2 bottom-[2.2%] bg-gradient-to-r from-transparent via-black/80 to-transparent px-10 py-1.5 text-sm font-black text-amber-200 ps2-text-outline whitespace-nowrap pointer-events-none">
             {slotMessage}
           </div>
         </div>

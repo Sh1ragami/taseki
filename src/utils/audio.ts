@@ -484,6 +484,31 @@ class AudioSynth {
     this.playFile("/sfx/coin.mp3", 0.82);
   }
 
+  // --- Dedicated Guild Casino SFX ---
+  public playCasinoLever() {
+    this.playFile("/sfx/casino_lever.mp3", 0.82);
+  }
+
+  public playCasinoReelStop() {
+    this.playFile("/sfx/casino_reel_stop.mp3", 0.72);
+  }
+
+  public playCasinoCoins() {
+    this.playFile("/sfx/casino_win_coins.mp3", 0.80);
+  }
+
+  public playCasinoJackpot() {
+    this.playFile("/sfx/casino_jackpot.mp3", 0.85);
+  }
+
+  public playCasinoCardFlip() {
+    this.playFile("/sfx/casino_card_flip.mp3", 0.72);
+  }
+
+  public playCasinoLose() {
+    this.playFile("/sfx/casino_lose.mp3", 0.68);
+  }
+
   public playThrow() {
     this.playFile("/sfx/throw.mp3", 0.80);
   }
