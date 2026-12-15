@@ -90,7 +90,7 @@ export function renderMonsterModelThumbnail(path: string): Promise<string> {
 
   const p = (async () => {
     const gltf = await loadCachedGLTF(path);
-    const size = 192;
+    const size = 320;
     const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
     renderer.setSize(size, size);
     renderer.setPixelRatio(1);
@@ -129,6 +129,7 @@ export function renderMonsterModelThumbnail(path: string): Promise<string> {
     renderer.render(scene, camera);
     const dataUrl = renderer.domElement.toDataURL("image/png");
     renderer.dispose();
+    renderer.forceContextLoss();
     monsterThumbCache.set(path, dataUrl);
     monsterThumbPending.delete(path);
     return dataUrl;

@@ -25,7 +25,7 @@ import {
   Timer,
   Zap,
 } from "lucide-react";
-import type { Monster } from "../utils/monster";
+import { getModelPathForLanguage, type Monster } from "../utils/monster";
 import {
   RIVAL_ROSTER,
   buildRivalMonster,
@@ -45,7 +45,7 @@ import {
 } from "../utils/editorPrefs";
 import type { EditorPrefs, EditorThemeId, EditorThemePalette } from "../utils/editorPrefs";
 import { MarkdownViewer } from "./MarkdownViewer";
-import { MonsterRenderer } from "./MonsterRenderer";
+import { MonsterRenderer, renderMonsterModelThumbnail } from "./MonsterRenderer";
 import { LiveCodeDuel } from "./LiveCodeDuel";
 import { getBattleArtById, type BattleArtId } from "../utils/battleArts";
 import { audio } from "../utils/audio";
@@ -287,6 +287,32 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
     () => buildRivalMonster(selectedRival),
     [selectedRival]
   );
+
+  // Pre-rendered 3D portrait data URLs (0 extra live WebGL contexts during VS cut-in & Finisher!)
+  const [playerThumb, setPlayerThumb] = useState<string>("");
+  const [rivalThumb, setRivalThumb] = useState<string>("");
+
+  useEffect(() => {
+    let active = true;
+    const modelPath = monster.modelPath || getModelPathForLanguage(monster.language);
+    renderMonsterModelThumbnail(modelPath).then((url) => {
+      if (active && url) setPlayerThumb(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [monster.modelPath, monster.language]);
+
+  useEffect(() => {
+    let active = true;
+    const modelPath = rivalMonster.modelPath || getModelPathForLanguage(rivalMonster.language);
+    renderMonsterModelThumbnail(modelPath).then((url) => {
+      if (active && url) setRivalThumb(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [rivalMonster.modelPath, rivalMonster.language]);
 
   const playerTotal = getTotalStats(monster);
   const rivalTotal = getTotalStats(rivalMonster);
@@ -1435,16 +1461,18 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
 
               {/* Center: GIANT Face-to-Face 3D Monsters + Giant Golden VS */}
               <div className="relative z-20 flex-1 grid grid-cols-12 items-center px-8">
-                {/* Player Side (Left 5 cols) */}
+                {/* Player Side (Left 5 cols) — Cached 3D Portrait (0 WebGL context churn!) */}
                 <div className="col-span-5 flex flex-col items-center">
-                  <div className="w-[410px] h-[410px] -my-6 flex items-center justify-center drop-shadow-[0_24px_32px_rgba(14,165,233,0.45)]">
-                    <MonsterRenderer
-                      key={`found-p-${monster.name}`}
-                      monster={monster}
-                      animationState="work"
-                      size={410}
-                      customRotationY={0.58}
-                    />
+                  <div className="w-[360px] h-[360px] -my-4 flex items-center justify-center">
+                    {playerThumb ? (
+                      <img
+                        src={playerThumb}
+                        alt={cleanPlayerName}
+                        className="w-full h-full object-contain pointer-events-none select-none"
+                      />
+                    ) : (
+                      <div className="w-40 h-40 rounded-full bg-sky-500/20 border-2 border-sky-300/50 animate-pulse" />
+                    )}
                   </div>
                   {/* Carved 3D Nameplate (Player) */}
                   <div
@@ -1478,16 +1506,18 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                   </div>
                 </div>
 
-                {/* Rival Side (Right 5 cols) */}
+                {/* Rival Side (Right 5 cols) — Cached 3D Portrait (mirrored to face player!) */}
                 <div className="col-span-5 flex flex-col items-center">
-                  <div className="w-[410px] h-[410px] -my-6 flex items-center justify-center drop-shadow-[0_24px_32px_rgba(244,63,94,0.45)]">
-                    <MonsterRenderer
-                      key={`found-r-${selectedRival.id}`}
-                      monster={rivalMonster}
-                      animationState="work"
-                      size={410}
-                      customRotationY={-0.58}
-                    />
+                  <div className="w-[360px] h-[360px] -my-4 flex items-center justify-center">
+                    {rivalThumb ? (
+                      <img
+                        src={rivalThumb}
+                        alt={selectedRival.repoData.name}
+                        className="w-full h-full object-contain -scale-x-100 pointer-events-none select-none"
+                      />
+                    ) : (
+                      <div className="w-40 h-40 rounded-full bg-rose-500/20 border-2 border-rose-300/50 animate-pulse" />
+                    )}
                   </div>
                   {/* Carved 3D Nameplate (Rival) */}
                   <div
@@ -2058,9 +2088,8 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
               </div>
             </div>
 
-            {/* 3. RIGHT PANEL: BESPOKE GENERATED VERTICAL COLOSSEUM BATTLE STAGE (Clean Seamless Edge, Intense Kinetic Combat!) */}
+            {/* 3. RIGHT PANEL: BESPOKE GENERATED VERTICAL COLOSSEUM BATTLE STAGE (Never remount WebGL canvases on code click!) */}
             <div
-              key={duelAction ? `stage-fx-${duelAction.id}` : "stage-idle"}
               className={`flex w-[356px] xl:w-[388px] border-l relative flex-col justify-between shrink-0 overflow-hidden ${
                 duelAction ? "battle-shake" : ""
               } ${
@@ -2439,16 +2468,17 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                       "repeating-linear-gradient(90deg, rgba(255,255,255,0.55) 0px, rgba(255,255,255,0.55) 2px, transparent 2px, transparent 28px)",
                   }}
                 />
-                {/* Close-Up Winner 3D Portrait */}
-                <div className="relative z-10 w-[260px] h-[260px] -mr-6 shrink-0 drop-shadow-[0_12px_28px_rgba(0,0,0,0.85)]">
-                  <MonsterRenderer
-                    key={battleOutcome.won ? `cutin-p-${monster.name}` : `cutin-r-${selectedRival.id}`}
-                    monster={battleOutcome.won ? monster : rivalMonster}
-                    animationState="work"
-                    size={260}
-                    isBattleStage={true}
-                    customRotationY={battleOutcome.won ? 0.55 : -0.55}
-                  />
+                {/* Close-Up Winner 3D Portrait (Instant cached PNG — zero WebGL stutter!) */}
+                <div className="relative z-10 w-[250px] h-[250px] -mr-4 shrink-0 flex items-center justify-center">
+                  {(battleOutcome.won ? playerThumb : rivalThumb) && (
+                    <img
+                      src={battleOutcome.won ? playerThumb : rivalThumb}
+                      alt={battleOutcome.won ? cleanPlayerName : exploreMap.repoName}
+                      className={`w-full h-full object-contain pointer-events-none select-none ${
+                        battleOutcome.won ? "" : "-scale-x-100"
+                      }`}
+                    />
+                  )}
                 </div>
                 {/* Cut-In Technique Callout (Clean Japanese Only — Zero Cheap English Tags!) */}
                 <div className="relative z-10 flex flex-col items-start pl-4 pr-10">
@@ -2466,71 +2496,56 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
           {/* STAGE 2-4: Center Colosseum Face-Off Stage (Winner finishes Loser!) */}
           {finisherStep !== "CUTIN" && (
           <div className="relative z-10 w-full max-w-[1060px] h-[520px] flex items-center justify-between px-12">
-            {/* LEFT: Player Monster */}
+            {/* LEFT: Player Monster (Instant cached 3D portrait — buttery-smooth GPU transform!) */}
             <div className="relative flex flex-col items-center">
               <div
-                className={`w-[360px] h-[360px] transition-all duration-500 ease-out ${
+                className={`w-[340px] h-[340px] transition-transform duration-500 ease-out will-change-transform flex items-center justify-center ${
                   battleOutcome.won
                     ? finisherStep === "STRIKE"
                       ? "translate-x-52 -translate-y-4 scale-115"
                       : "translate-x-16 scale-110"
                     : finisherStep === "KO" || finisherStep === "BANNER"
-                    ? "-translate-x-28 translate-y-10 -rotate-12 scale-85 opacity-55 brightness-75 grayscale-[0.4]"
+                    ? "-translate-x-28 translate-y-10 -rotate-12 scale-85 opacity-55"
                     : finisherStep === "STRIKE"
-                    ? "-translate-x-10 scale-95 brightness-150 sepia-[0.4] hue-rotate-[-30deg]"
+                    ? "-translate-x-10 scale-95 opacity-90"
                     : ""
                 }`}
-                style={
-                  battleOutcome.won
-                    ? { filter: `drop-shadow(0 0 36px ${activeArt.glowRgba})` }
-                    : undefined
-                }
               >
-                <MonsterRenderer
-                  key={`fin-p-${monster.name}`}
-                  monster={monster}
-                  animationState={
-                    battleOutcome.won
-                      ? finisherStep === "STRIKE" ? "work" : "idle"
-                      : finisherStep === "KO" || finisherStep === "BANNER" ? "dead" : "idle"
-                  }
-                  size={360}
-                  isBattleStage={true}
-                  customRotationY={0.78}
-                />
+                {playerThumb && (
+                  <img
+                    src={playerThumb}
+                    alt={cleanPlayerName}
+                    className="w-full h-full object-contain pointer-events-none select-none"
+                  />
+                )}
               </div>
               <div className="mt-1 px-5 py-1 bg-black/70 border border-sky-400/50 text-sky-200 font-black text-sm tracking-wider">
                 {cleanPlayerName}
               </div>
             </div>
 
-            {/* RIGHT: Rival Monster */}
+            {/* RIGHT: Rival Monster (Instant cached 3D portrait — buttery-smooth GPU transform!) */}
             <div className="relative flex flex-col items-center">
               <div
-                className={`w-[360px] h-[360px] transition-all duration-500 ease-out ${
+                className={`w-[340px] h-[340px] transition-transform duration-500 ease-out will-change-transform flex items-center justify-center ${
                   !battleOutcome.won
                     ? finisherStep === "STRIKE"
-                      ? "-translate-x-52 -translate-y-4 scale-115 drop-shadow-[0_0_40px_rgba(244,63,94,1)]"
-                      : "-translate-x-16 scale-110 drop-shadow-[0_0_28px_rgba(244,63,94,0.85)]"
+                      ? "-translate-x-52 -translate-y-4 scale-115"
+                      : "-translate-x-16 scale-110"
                     : finisherStep === "KO" || finisherStep === "BANNER"
-                    ? "translate-x-28 translate-y-10 rotate-12 scale-85 opacity-55 brightness-75 grayscale-[0.4]"
+                    ? "translate-x-28 translate-y-10 rotate-12 scale-85 opacity-55"
                     : finisherStep === "STRIKE"
-                    ? "translate-x-10 scale-95 brightness-150"
+                    ? "translate-x-10 scale-95 opacity-90"
                     : ""
                 }`}
               >
-                <MonsterRenderer
-                  key={`fin-r-${selectedRival.id}`}
-                  monster={rivalMonster}
-                  animationState={
-                    !battleOutcome.won
-                      ? finisherStep === "STRIKE" ? "work" : "idle"
-                      : finisherStep === "KO" || finisherStep === "BANNER" ? "dead" : "idle"
-                  }
-                  size={360}
-                  isBattleStage={true}
-                  customRotationY={-0.78}
-                />
+                {rivalThumb && (
+                  <img
+                    src={rivalThumb}
+                    alt={exploreMap.repoName}
+                    className="w-full h-full object-contain -scale-x-100 pointer-events-none select-none"
+                  />
+                )}
               </div>
               <div className="mt-1 px-5 py-1 bg-black/70 border border-rose-400/50 text-rose-200 font-black text-sm tracking-wider">
                 {exploreMap.repoName}
