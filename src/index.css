@@ -1,9 +1,10 @@
-@import url('https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&family=Outfit:wght@400;600;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=M+PLUS+1p:wght@500;700;800&family=Noto+Sans+JP:wght@500;700;900&family=Shippori+Mincho:wght@600;800&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-retro: "Zen Maru Gothic", "Outfit", system-ui, -apple-system, sans-serif;
-  --font-press-start: "Outfit", "Zen Maru Gothic", sans-serif;
+  --font-retro: "Noto Sans JP", "M PLUS 1p", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+  --font-press-start: "Noto Sans JP", "M PLUS 1p", sans-serif;
+  --font-serif-jp: "Shippori Mincho", "Yu Mincho", serif;
   
   --color-nes-black: #090d16;
   --color-nes-dark: #172033;
@@ -99,9 +100,334 @@
   animation: float 4s ease-in-out infinite;
 }
 
-/* General button improvements (modern, glossy, soft transition) */
+/* Unified Bold Broken-Silhouette 3D Carved Game UI System (Zero Origami Creases) */
+@layer components {
+  .ps2-glass {
+    position: relative;
+    background: url('/ui/lp-panel-wood.png') center / 100% 100% no-repeat;
+    border: none;
+    filter: drop-shadow(0 10px 16px rgba(0, 0, 0, 0.52));
+    border-radius: 0;
+  }
+  .ps2-glass::before {
+    content: "";
+    position: absolute;
+    top: -14px;
+    left: -14px;
+    width: 34px;
+    height: 34px;
+    background: url('/ui/lp-ornament-crystal.png') center / contain no-repeat;
+    pointer-events: none;
+    z-index: 20;
+  }
+
+  .ps2-indigo-bar {
+    position: relative;
+    background: url('/ui/lp-bar-stone.png') center / 100% 100% no-repeat;
+    border: none;
+    filter: drop-shadow(0 5px 8px rgba(0, 0, 0, 0.45));
+    border-radius: 0;
+  }
+
+  /* Primary CTA / Active Chunky 3D Gold Block (Generous safe padding inside thick 3D rim) */
+  .ps2-green-label,
+  .mf-btn-gold {
+    position: relative;
+    background: url('/ui/lp-btn-gold.png') center / 100% 100% no-repeat;
+    border: none;
+    padding: 10px 22px 16px 22px;
+    filter: drop-shadow(0 5px 7px rgba(0, 0, 0, 0.48));
+    color: #2c1704;
+    text-shadow: 0 1px 0 rgba(255, 245, 200, 0.72);
+    border-radius: 0;
+  }
+  .ps2-green-label:active:not(:disabled),
+  .mf-btn-gold:active:not(:disabled) {
+    transform: translateY(2px);
+  }
+
+  /* Default Menu Chunky 3D Cobalt-Slate Block */
+  .ps2-menu-btn,
+  .mf-btn-blue {
+    position: relative;
+    background: url('/ui/lp-btn-stone.png') center / 100% 100% no-repeat;
+    border: none;
+    padding: 10px 22px 16px 22px;
+    filter: drop-shadow(0 5px 7px rgba(0, 0, 0, 0.48));
+    color: #f4f7fc;
+    text-shadow: 0 2px 3px rgba(0, 0, 0, 0.92);
+    border-radius: 0;
+  }
+  .ps2-menu-btn:active:not(:disabled),
+  .mf-btn-blue:active:not(:disabled) {
+    transform: translateY(2px);
+  }
+
+  /* Forest-Green Chunky 3D Emerald Block */
+  .mf-btn-green {
+    position: relative;
+    background: url('/ui/lp-btn-green.png') center / 100% 100% no-repeat;
+    border: none;
+    padding: 10px 22px 16px 22px;
+    filter: drop-shadow(0 5px 7px rgba(0, 0, 0, 0.48));
+    color: #f4fcf6;
+    text-shadow: 0 2px 3px rgba(0, 0, 0, 0.92);
+    border-radius: 0;
+  }
+  .mf-btn-green:active:not(:disabled) {
+    transform: translateY(2px);
+  }
+
+  .mf-gold-title {
+    color: #f8de8c;
+    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
+  }
+
+  /* Chunky 3D Wooden-Framed Parchment Card + Protruding Top-Right Crimson Crest */
+  .mf-parchment-card {
+    position: relative;
+    background: url('/ui/lp-parchment.png') center / 100% 100% no-repeat;
+    border: none;
+    filter: drop-shadow(0 12px 20px rgba(0, 0, 0, 0.58));
+    color: #2b1a0a;
+    border-radius: 0;
+  }
+  .mf-parchment-card::after {
+    content: "";
+    position: absolute;
+    top: -14px;
+    right: -14px;
+    width: 38px;
+    height: 38px;
+    background: url('/ui/lp-ornament-seal.png') center / contain no-repeat;
+    pointer-events: none;
+    z-index: 25;
+  }
+
+  .mf-item-frame {
+    position: relative;
+    background-color: #f0e4ca;
+    border: 4px solid #7d5426;
+    box-shadow: inset 0 0 0 2px #d9bf8e, 0 4px 8px rgba(43, 26, 10, 0.35);
+    border-radius: 0;
+  }
+
+  /* Chunky 3D Ranch Date Plaque + Protruding Emerald Gem */
+  .mf-date-box {
+    position: relative;
+    background: url('/ui/lp-panel-wood.png') center / 100% 100% no-repeat;
+    border: none;
+    padding: 14px 20px 20px 18px;
+    filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.48));
+    border-radius: 0;
+  }
+
+  /* Native Wide RPG Wooden Dialogue Bar (Zero Horizontal Stretching!) */
+  .lp-dialogue-bar {
+    position: relative;
+    background: url('/ui/lp-dialogue-bar.png') center / 100% 100% no-repeat;
+    border: none;
+    filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.58));
+    border-radius: 0;
+  }
+
+  /* Native Horizontal Shop/Area Header Plaque (Zero Squishing!) */
+  .lp-header-bar {
+    position: relative;
+    background: url('/ui/lp-header-bar.png') center / 100% 100% no-repeat;
+    border: none;
+    filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.5));
+    border-radius: 0;
+  }
+
+  /* Native Ultra-Wide Stone & Brass Status Footer Plaque (1120x92 — Zero Stretching!) */
+  .lp-status-footer {
+    position: relative;
+    background: url('/ui/lp-status-footer.png') center / 100% 100% no-repeat;
+    border: none;
+    filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.55));
+    border-radius: 0;
+  }
+  .mf-date-box::before {
+    content: "";
+    position: absolute;
+    top: -12px;
+    left: -12px;
+    width: 30px;
+    height: 30px;
+    background: url('/ui/lp-ornament-crystal.png') center / contain no-repeat;
+    pointer-events: none;
+    z-index: 20;
+  }
+
+  /* Chunky 3D Vertical Menu Keycap */
+  .mf-ranch-menu-item {
+    position: relative;
+    background: url('/ui/lp-btn-stone.png') center / 100% 100% no-repeat;
+    border: none;
+    padding-bottom: calc(0.55em + 4px);
+    filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.48));
+    color: #f4f7fc;
+    text-shadow: 0 2px 3px rgba(0, 0, 0, 0.92);
+    border-radius: 0;
+  }
+  .mf-ranch-menu-item:active:not(:disabled) {
+    transform: translateY(2px);
+  }
+
+  /* Unified 3D Low-Poly Floating Rock & Timber Monolith Menu Pillar */
+  .lp-menu-pillar {
+    background: url('/ui/lp-menu-pillar.png') center / 100% 100% no-repeat;
+    filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.52));
+  }
+  .lp-pillar-row {
+    color: #f4f7fc;
+    text-shadow: 0 2px 3px rgba(0, 0, 0, 0.92);
+    border-bottom: 1px solid rgba(203, 213, 225, 0.22);
+  }
+  .lp-pillar-row:last-child {
+    border-bottom: none;
+  }
+  .lp-pillar-row:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  /* Unified 3D Low-Poly Floating Continent Ledge Bar (Bottom Status) */
+  .lp-ledge-bar {
+    background: url('/ui/lp-ledge-bar.png') center / 100% 100% no-repeat;
+    filter: drop-shadow(0 10px 16px rgba(0, 0, 0, 0.52));
+  }
+
+  /* Chunky 3D Bottom Status Plaque */
+  .mf-status-tab {
+    position: relative;
+    background: url('/ui/lp-bar-stone.png') center / 100% 100% no-repeat;
+    border: none;
+    filter: drop-shadow(0 5px 8px rgba(0, 0, 0, 0.5));
+    border-radius: 0;
+  }
+}
+
+/* Subtle PS2/PSP 480p CRT scanline grain overlay */
+.ps2-retro-scanlines {
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.08) 0px,
+    rgba(0, 0, 0, 0.08) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  pointer-events: none;
+}
+
+/* Diegetic Tappable Building Hotspot Ring (Invites tapping buildings directly in the scene) */
+@keyframes hotspotPulse {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.85;
+  }
+  70% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+.scene-hotspot-ring {
+  animation: hotspotPulse 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes spotBob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.scene-spot-pin {
+  animation: spotBob 1.9s ease-in-out infinite;
+}
+
+.ps2-hp-blue {
+  background: linear-gradient(180deg, #93c5fd 0%, #3b82f6 48%, #1d4ed8 100%);
+}
+
+.ps2-text-outline {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8), 0 0 2px rgba(0, 0, 0, 0.9);
+}
+
+.mf-gauge-track {
+  background: rgba(8, 12, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);
+  border-radius: 9999px;
+}
+
+.mf-arcade-dmg {
+  text-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.85),
+    0 1px 3px rgba(0, 0, 0, 0.95);
+}
+
+/* Console Records Octagonal Badge Gallery & Animated Title Emblem */
+.octagon-clip {
+  clip-path: polygon(29% 0%, 71% 0%, 100% 29%, 100% 71%, 71% 100%, 29% 100%, 0% 71%, 0% 29%);
+}
+
+@keyframes badgePulseGlow {
+  0%, 100% { filter: drop-shadow(0 0 10px rgba(251, 191, 36, 0.72)); }
+  50% { filter: drop-shadow(0 0 20px rgba(52, 211, 153, 0.92)); }
+}
+
+@keyframes slowSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes slowSpinReverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes floatSlow {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-7px); }
+}
+
+@keyframes logoShimmer {
+  0% { transform: translateX(-140%) skewX(-22deg); opacity: 0; }
+  12% { opacity: 0.75; }
+  36% { transform: translateX(240%) skewX(-22deg); opacity: 0; }
+  100% { transform: translateX(240%) skewX(-22deg); opacity: 0; }
+}
+
+@keyframes letterPop {
+  0% { opacity: 0; transform: translateY(18px) scale(0.75); }
+  65% { opacity: 1; transform: translateY(-4px) scale(1.06); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes particleDrift {
+  0% { opacity: 0; transform: translateY(12px) scale(0.5); }
+  35% { opacity: 0.95; transform: translateY(-6px) scale(1.1); }
+  100% { opacity: 0; transform: translateY(-34px) scale(0.3); }
+}
+
+/* General button improvements (clean game feel, zero ugly browser focus box) */
 button {
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus,
+button:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 /* Custom scrollbar to look rounded and modern */
@@ -122,4 +448,120 @@ button {
   background: rgba(100, 116, 139, 0.8);
   border: 2px solid transparent;
   background-clip: padding-box;
+}
+
+/* ==================== HIGH-CRAFT COLOSSEUM BATTLE VFX KEYFRAMES ==================== */
+@keyframes battleShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  15% { transform: translate3d(-6px, 4px, 0); }
+  30% { transform: translate3d(6px, -4px, 0); }
+  45% { transform: translate3d(-5px, -3px, 0); }
+  60% { transform: translate3d(5px, 3px, 0); }
+  75% { transform: translate3d(-2px, 2px, 0); }
+}
+
+@keyframes orbPlayerToRival {
+  0% {
+    transform: translate3d(62px, 310px, 0) scale(0.5);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+    transform: translate3d(95px, 275px, 0) scale(1.1);
+  }
+  85% {
+    opacity: 1;
+    transform: translate3d(245px, 145px, 0) scale(1.0);
+  }
+  100% {
+    transform: translate3d(270px, 122px, 0) scale(1.65);
+    opacity: 0;
+  }
+}
+
+@keyframes orbRivalToPlayer {
+  0% {
+    transform: translate3d(265px, 135px, 0) scale(0.5);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+    transform: translate3d(235px, 165px, 0) scale(1.1);
+  }
+  85% {
+    opacity: 1;
+    transform: translate3d(90px, 290px, 0) scale(1.0);
+  }
+  100% {
+    transform: translate3d(68px, 315px, 0) scale(1.65);
+    opacity: 0;
+  }
+}
+
+@keyframes slashArcSweep {
+  0% {
+    transform: scale(0.35) rotate(-18deg);
+    opacity: 0;
+  }
+  25% {
+    transform: scale(1.08) rotate(4deg);
+    opacity: 1;
+  }
+  70% {
+    transform: scale(1.14) rotate(8deg);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.25) rotate(12deg);
+    opacity: 0;
+  }
+}
+
+@keyframes shockwaveExpand {
+  0% {
+    transform: translate(-50%, -50%) scale(0.2);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.1);
+    opacity: 0;
+  }
+}
+
+@keyframes damagePopFloat {
+  0% {
+    transform: translateY(14px) scale(0.6);
+    opacity: 0;
+  }
+  25% {
+    transform: translateY(-4px) scale(1.12);
+    opacity: 1;
+  }
+  75% {
+    transform: translateY(-10px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-22px) scale(0.95);
+    opacity: 0;
+  }
+}
+
+.battle-shake {
+  animation: battleShake 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+.battle-orb-player {
+  animation: orbPlayerToRival 0.58s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.battle-orb-rival {
+  animation: orbRivalToPlayer 0.58s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.battle-slash-sweep {
+  animation: slashArcSweep 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.battle-shockwave {
+  animation: shockwaveExpand 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.battle-dmg-pop {
+  animation: damagePopFloat 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }

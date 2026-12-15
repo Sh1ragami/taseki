@@ -74,7 +74,13 @@ fn get_git_dates(path: &Path) -> (String, String) {
 }
 
 #[tauri::command]
-fn get_local_repo_info(path: String) -> Result<LocalRepoInfo, String> {
+async fn get_local_repo_info(path: String) -> Result<LocalRepoInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || get_local_repo_info_sync(path))
+        .await
+        .map_err(|e| format!("スキャン処理に失敗しました: {}", e))?
+}
+
+fn get_local_repo_info_sync(path: String) -> Result<LocalRepoInfo, String> {
     let repo_path = Path::new(&path);
     if !repo_path.exists() || !repo_path.is_dir() {
         return Err("指定されたパスは存在しないか、ディレクトリではありません。".to_string());
@@ -104,28 +110,55 @@ fn get_local_repo_info(path: String) -> Result<LocalRepoInfo, String> {
         )
     };
 
-    // Scan recursively for size, language, and TODO comments count
+    // Scan recursively (bounded & skipping heavy/binary dirs so scan finishes in <100ms!)
     let mut total_size_bytes = 0u64;
     let mut todo_count = 0u32;
     let mut lang_counts = std::collections::HashMap::new();
+    let mut visited_files = 0usize;
+    let mut todo_files_read = 0usize;
 
     for entry in WalkDir::new(repo_path)
+        .max_depth(8)
         .into_iter()
         .filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
-            name != ".git" && name != "node_modules" && name != "dist" && name != "target" && name != "build"
+            !matches!(
+                name.as_ref(),
+                ".git"
+                    | "node_modules"
+                    | "dist"
+                    | "target"
+                    | "build"
+                    | ".venv"
+                    | "venv"
+                    | "__pycache__"
+                    | ".next"
+                    | ".nuxt"
+                    | ".cache"
+                    | "vendor"
+                    | "out"
+                    | "coverage"
+                    | ".idea"
+                    | ".vscode"
+                    | "pkg"
+            )
         })
         .filter_map(|e| e.ok())
     {
         if entry.file_type().is_file() {
-            if let Ok(metadata) = entry.metadata() {
-                total_size_bytes += metadata.len();
+            visited_files += 1;
+            if visited_files > 2000 {
+                break;
             }
 
+            let file_len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            total_size_bytes += file_len;
+
             let path_ref = entry.path();
+            let mut is_source_file = false;
             if let Some(ext) = path_ref.extension() {
-                let ext_str = ext.to_string_lossy().to_string().to_lowercase();
-                
+                let ext_str = ext.to_string_lossy().to_lowercase();
+
                 let lang = match ext_str.as_str() {
                     "ts" | "tsx" => Some("TypeScript"),
                     "js" | "jsx" => Some("JavaScript"),
@@ -139,18 +172,22 @@ fn get_local_repo_info(path: String) -> Result<LocalRepoInfo, String> {
                     "rb" => Some("Ruby"),
                     "java" => Some("Java"),
                     "s" | "asm" => Some("Assembly"),
-                    _ => None
+                    _ => None,
                 };
 
                 if let Some(l) = lang {
+                    is_source_file = true;
                     *lang_counts.entry(l.to_string()).or_insert(0) += 1;
                 }
             }
 
-            // Count TODO and FIXME comments
-            if let Ok(content) = fs::read_to_string(path_ref) {
-                let count = content.matches("TODO").count() + content.matches("FIXME").count();
-                todo_count += count as u32;
+            // Only scan reasonably small source files for TODO/FIXME comments (fast!)
+            if is_source_file && file_len <= 128 * 1024 && todo_files_read < 180 {
+                todo_files_read += 1;
+                if let Ok(content) = fs::read_to_string(path_ref) {
+                    let count = content.matches("TODO").count() + content.matches("FIXME").count();
+                    todo_count += count as u32;
+                }
             }
         }
     }
@@ -209,58 +246,85 @@ pub struct LocalRepoPath {
 }
 
 #[tauri::command]
-fn find_local_repos() -> Result<Vec<LocalRepoPath>, String> {
+async fn find_local_repos() -> Result<Vec<LocalRepoPath>, String> {
+    tauri::async_runtime::spawn_blocking(find_local_repos_sync)
+        .await
+        .map_err(|e| format!("ローカルリポジトリ検索に失敗しました: {}", e))?
+}
+
+fn find_local_repos_sync() -> Result<Vec<LocalRepoPath>, String> {
     let home = dirs::home_dir().ok_or_else(|| "ホームディレクトリが見つかりません。".to_string())?;
-    
-    // scan home, Desktop, Documents, study
-    let scan_roots = vec![
-        home.clone(),
-        home.join("Desktop"),
-        home.join("Documents"),
-        home.join("study"),
+
+    // Targeted roots with safe depth limits so we never freeze/OOM scanning huge home folders
+    let scan_roots: Vec<(std::path::PathBuf, usize)> = vec![
+        (home.join("dev"), 3),
+        (home.join("projects"), 3),
+        (home.join("repos"), 3),
+        (home.join("workspace"), 3),
+        (home.join("study"), 3),
+        (home.join("Desktop"), 2),
+        (home.join("Documents"), 2),
+        (home.clone(), 1),
+    ];
+
+    let skip_dirs = [
+        "node_modules", ".git", "target", "build", "dist", "out",
+        "venv", ".venv", "__pycache__", "Downloads", "Pictures",
+        "Videos", "Music", "snap", "Android", "go", "Library",
     ];
 
     let mut repos = Vec::new();
-    
-    for root in scan_roots {
+    let mut visited = 0usize;
+    const MAX_VISITED: usize = 8000;
+    const MAX_REPOS: usize = 60;
+
+    'roots: for (root, depth) in scan_roots {
         if !root.exists() || !root.is_dir() {
             continue;
         }
 
-        let walker = WalkDir::new(root)
-            .max_depth(4)
-            .into_iter()
-            .filter_entry(|e| {
-                let name = e.file_name().to_string_lossy();
-                name != "node_modules"
-                    && name != ".git"
-                    && name != "target"
-                    && name != "build"
-                    && name != "dist"
-                    && name != ".cache"
-                    && name != ".cargo"
-                    && name != ".rustup"
-                    && name != ".npm"
-                    && name != ".gemini"
-                    && !name.starts_with('.')
-            })
-            .filter_map(|e| e.ok());
+        let mut walker = WalkDir::new(&root)
+            .max_depth(depth)
+            .follow_links(false)
+            .into_iter();
 
-        for entry in walker {
-            let path = entry.path();
-            if path.is_dir() {
-                let git_dir = path.join(".git");
-                if git_dir.exists() && git_dir.is_dir() {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "unknown".to_string());
-                    
-                    repos.push(LocalRepoPath {
-                        name,
-                        path: path.to_string_lossy().to_string(),
-                    });
+        while let Some(entry_res) = walker.next() {
+            visited += 1;
+            if visited > MAX_VISITED || repos.len() >= MAX_REPOS {
+                break 'roots;
+            }
+
+            let entry = match entry_res {
+                Ok(e) => e,
+                Err(_) => continue,
+            };
+
+            if !entry.file_type().is_dir() {
+                continue;
+            }
+
+            let d = entry.depth();
+            if d > 0 {
+                let name = entry.file_name().to_string_lossy();
+                if name.starts_with('.') || skip_dirs.contains(&name.as_ref()) {
+                    walker.skip_current_dir();
+                    continue;
                 }
+            }
+
+            let path = entry.path();
+            if path != home.as_path() && path.join(".git").is_dir() {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "unknown".to_string());
+
+                repos.push(LocalRepoPath {
+                    name,
+                    path: path.to_string_lossy().to_string(),
+                });
+                // Once a git repo root is found, don't recurse deeper inside it
+                walker.skip_current_dir();
             }
         }
     }
@@ -281,7 +345,13 @@ pub struct LocalTodo {
 }
 
 #[tauri::command]
-fn get_local_todos(path: String) -> Result<Vec<LocalTodo>, String> {
+async fn get_local_todos(path: String) -> Result<Vec<LocalTodo>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_local_todos_sync(path))
+        .await
+        .map_err(|e| format!("TODOスキャンに失敗しました: {}", e))?
+}
+
+fn get_local_todos_sync(path: String) -> Result<Vec<LocalTodo>, String> {
     let root = Path::new(&path);
     let mut todos = Vec::new();
     let mut count = 0;
@@ -290,6 +360,9 @@ fn get_local_todos(path: String) -> Result<Vec<LocalTodo>, String> {
         .max_depth(4)
         .into_iter()
         .filter_entry(|e| {
+            if e.depth() == 0 {
+                return true;
+            }
             let name = e.file_name().to_string_lossy();
             name != "node_modules"
                 && name != ".git"
@@ -297,6 +370,7 @@ fn get_local_todos(path: String) -> Result<Vec<LocalTodo>, String> {
                 && name != "build"
                 && name != "dist"
                 && name != ".cache"
+                && name != "venv"
                 && !name.starts_with('.')
         })
         .filter_map(|e| e.ok());
@@ -371,7 +445,13 @@ pub struct LocalPR {
 }
 
 #[tauri::command]
-fn get_local_prs(path: String) -> Result<Vec<LocalPR>, String> {
+async fn get_local_prs(path: String) -> Result<Vec<LocalPR>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_local_prs_sync(path))
+        .await
+        .map_err(|e| format!("PR履歴の取得に失敗しました: {}", e))?
+}
+
+fn get_local_prs_sync(path: String) -> Result<Vec<LocalPR>, String> {
     let output = Command::new("git")
         .args(&[
             "log",
@@ -476,7 +556,13 @@ pub struct LocalCommit {
 }
 
 #[tauri::command]
-fn get_local_commits(path: String) -> Result<Vec<LocalCommit>, String> {
+async fn get_local_commits(path: String) -> Result<Vec<LocalCommit>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_local_commits_sync(path))
+        .await
+        .map_err(|e| format!("コミット履歴の取得に失敗しました: {}", e))?
+}
+
+fn get_local_commits_sync(path: String) -> Result<Vec<LocalCommit>, String> {
     let output = Command::new("git")
         .args(&[
             "log",

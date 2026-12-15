@@ -12,9 +12,9 @@
   "app": {
     "windows": [
       {
-        "title": "taseki-local",
-        "width": 800,
-        "height": 600
+        "title": "RepoFarm",
+        "width": 1280,
+        "height": 720
       }
     ],
     "security": {

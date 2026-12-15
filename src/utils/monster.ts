@@ -1,3 +1,5 @@
+import type { MonsterEquipment } from "./equipment";
+
 // Procedural Monster Generator from GitHub Repository Data
 
 export interface MonsterStats {
@@ -48,6 +50,9 @@ export interface Monster {
   size: number;
   grade: "E" | "D" | "C" | "B" | "A" | "S";
   popularity: number;
+
+  // Cosmetic 3D Equipment (Head / Face / Aura)
+  equipment?: MonsterEquipment;
 }
 
 // Seed hash function
