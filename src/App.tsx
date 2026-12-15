@@ -403,6 +403,7 @@ export default function App() {
     saveEquippedBattleArt(artId);
   };
   const [isShopCardOpen, setIsShopCardOpen] = useState(false);
+  const [casinoGame, setCasinoGame] = useState<"HALL" | "HIGHLOW" | "SLOT" | "QUIZ">("HALL");
   const settingsGearUrl = useMemo(() => renderSettingsGear3D(), []);
   const prevScreenRef = useRef<"TITLE" | "AUTH" | "SUMMON" | "RANCH" | "RETIRED" | "DEV">("TITLE");
 
@@ -3115,9 +3116,15 @@ export default function App() {
                   setIsBarnMenuOpen(false);
                   setEnteredFromBarn(false);
                 };
+              } else if (ranchSubScreen === "CASINO" && casinoGame !== "HALL") {
+                backLabel = "カジノへ戻る";
+                onBack = () => setCasinoGame("HALL");
               } else if (ranchSubScreen === "SHOP" || ranchSubScreen === "SHRINE" || ranchSubScreen === "CASINO") {
                 backLabel = "街へ戻る";
-                onBack = () => changeRanchSubScreen(null);
+                onBack = () => {
+                  setCasinoGame("HALL");
+                  changeRanchSubScreen(null);
+                };
               } else if (
                 ranchSubScreen === "BATTLE" ||
                 ranchSubScreen === "PROMOTE" ||
@@ -3353,7 +3360,11 @@ export default function App() {
                             y: 31,
                             pin: "/ui/lp-spot-pin.png",
                             btnClass: "mf-btn-gold",
-                            onTap: () => enterSpot(50, 52, () => changeRanchSubScreen("CASINO", true), "door"),
+                            onTap: () =>
+                              enterSpot(50, 52, () => {
+                                setCasinoGame("HALL");
+                                changeRanchSubScreen("CASINO", true);
+                              }, "door"),
                           },
                           {
                             id: "shrine-temple",
@@ -3823,11 +3834,13 @@ export default function App() {
 
             {/* Legacy TOWN map removed — replaced by seamless 3-zone pan exploration */}
 
-            {/* 2.3E. GUILD CASINO (STAR HIGH & LOW) */}
+            {/* 2.3E. GUILD CASINO (HALL + HIGH & LOW / SLOT / QUIZ) */}
             {ranchSubScreen === "CASINO" && monster && (
               <CasinoHighLow
                 gold={gold}
                 isMuted={isMuted}
+                activeGame={casinoGame}
+                onChangeGame={setCasinoGame}
                 onGoldChange={(delta, logMessage) => {
                   const nextGold = Math.max(0, gold + delta);
                   setGold(nextGold);

@@ -29,6 +29,8 @@ import { audio } from "../utils/audio";
 interface CasinoHighLowProps {
   gold: number;
   isMuted: boolean;
+  activeGame?: CasinoGame;
+  onChangeGame?: (game: CasinoGame) => void;
   onGoldChange: (delta: number, logMessage?: string) => void;
   onClose: () => void;
 }
@@ -92,9 +94,16 @@ function loadBestStreak(): number {
 export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
   gold,
   isMuted,
+  activeGame: controlledGame,
+  onChangeGame,
   onGoldChange,
 }) => {
-  const [activeGame, setActiveGame] = useState<CasinoGame>("HALL");
+  const [localGame, setLocalGame] = useState<CasinoGame>("HALL");
+  const activeGame = controlledGame ?? localGame;
+  const setActiveGame = (g: CasinoGame) => {
+    if (onChangeGame) onChangeGame(g);
+    else setLocalGame(g);
+  };
 
   // ================= 1. HIGH & LOW STATE =================
   const [hlPhase, setHlPhase] = useState<HighLowPhase>("BET");
@@ -114,9 +123,14 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
   const [slotBet, setSlotBet] = useState<number>(() => (gold >= 50 ? 50 : 20));
   const [reels, setReels] = useState<[number, number, number]>([0, 1, 2]);
   const [reelSpinning, setReelSpinning] = useState<[boolean, boolean, boolean]>([false, false, false]);
-  const [slotMessage, setSlotMessage] = useState<string>("賭け金を選んでレバーを引こう！");
+  const [leverPulled, setLeverPulled] = useState<boolean>(false);
+  const [slotMessage, setSlotMessage] = useState<string>("右のレバーを引いてスタート！");
   const [slotWinFlash, setSlotWinFlash] = useState<boolean>(false);
   const slotTimersRef = useRef<number[]>([]);
+  const slotTargetRef = useRef<[number, number, number]>([0, 1, 2]);
+  const slotStoppedRef = useRef<[boolean, boolean, boolean]>([true, true, true]);
+  const slotTickerRef = useRef<number | null>(null);
+  const slotStakeRef = useRef<number>(50);
 
   // ================= 3. CODE LANGUAGE QUIZ STATE =================
   const [quizPhase, setQuizPhase] = useState<QuizPhase>("BET");
@@ -151,6 +165,10 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
   const clearSlotTimers = () => {
     slotTimersRef.current.forEach((id) => window.clearTimeout(id));
     slotTimersRef.current = [];
+    if (slotTickerRef.current !== null) {
+      window.clearInterval(slotTickerRef.current);
+      slotTickerRef.current = null;
+    }
   };
 
   useEffect(() => {
@@ -256,8 +274,67 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
     setHlPhase("BET");
   };
 
-  // ================= LUCKY SLOT HANDLERS =================
+  // ================= LUCKY SLOT HANDLERS (Mechanical Lever + Manual STOP + Auto-Stop + Reach!) =================
   const isSlotBusy = reelSpinning[0] || reelSpinning[1] || reelSpinning[2];
+  const isSlotReach = !reelSpinning[0] && !reelSpinning[1] && reelSpinning[2] && reels[0] === reels[1];
+
+  const finalizeSlotResult = (finalReels: [number, number, number], stake: number) => {
+    if (slotTickerRef.current !== null) {
+      window.clearInterval(slotTickerRef.current);
+      slotTickerRef.current = null;
+    }
+    const [r0, r1, r2] = finalReels;
+    if (r0 === r1 && r1 === r2) {
+      const sym = SLOT_SYMBOLS[r0];
+      const win = stake * sym.mult3;
+      setSlotWinFlash(true);
+      if (!isMuted) audio.playFanfare();
+      confetti({
+        particleCount: sym.id === "star7" ? 120 : 75,
+        spread: 85,
+        origin: { y: 0.52 },
+        colors: ["#fde047", sym.color, "#ffffff"],
+      });
+      onGoldChange(win, `ギルドカジノ「ラッキースロット」で${sym.label}3揃い！ +${win.toLocaleString()}G 獲得！`);
+      setSlotMessage(`大当たり！ ${sym.label}3揃い（×${sym.mult3}） +${win.toLocaleString()}G！`);
+    } else if (r0 === r1 || r1 === r2 || r0 === r2) {
+      const win = Math.round(stake * 1.5);
+      setSlotWinFlash(true);
+      if (!isMuted) audio.playCoin();
+      onGoldChange(win);
+      setSlotMessage(`2揃いボーナス（×1.5） +${win.toLocaleString()}G！`);
+    } else {
+      if (!isMuted) audio.playError();
+      setSlotMessage("ハズレ… もう一度レバーを引こう！");
+    }
+  };
+
+  const handleStopReel = (reelIdx: 0 | 1 | 2, useManualSymbol = false) => {
+    if (slotStoppedRef.current[reelIdx]) return;
+    slotStoppedRef.current[reelIdx] = true;
+    if (!isMuted) audio.playSelect();
+
+    setReels((prev) => {
+      const next: [number, number, number] = [...prev] as [number, number, number];
+      // Manual stop locks the currently rolling symbol for authentic 目押し feel!
+      next[reelIdx] = useManualSymbol ? prev[reelIdx] : slotTargetRef.current[reelIdx];
+      slotTargetRef.current[reelIdx] = next[reelIdx];
+      return next;
+    });
+
+    setReelSpinning((prev) => {
+      const next: [boolean, boolean, boolean] = [...prev] as [boolean, boolean, boolean];
+      next[reelIdx] = false;
+      return next;
+    });
+
+    if (slotStoppedRef.current[0] && slotStoppedRef.current[1] && slotStoppedRef.current[2]) {
+      clearSlotTimers();
+      window.setTimeout(() => {
+        finalizeSlotResult(slotTargetRef.current, slotStakeRef.current);
+      }, 120);
+    }
+  };
 
   const handleSpinSlot = () => {
     if (isSlotBusy) return;
@@ -267,85 +344,38 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
       return;
     }
     clearSlotTimers();
-    if (!isMuted) audio.playConfirm();
+    // Physical pull-down lever animation + mechanical sound!
+    setLeverPulled(true);
+    window.setTimeout(() => setLeverPulled(false), 380);
+    if (!isMuted) audio.playDoorOpen();
+
     onGoldChange(-slotBet);
+    slotStakeRef.current = slotBet;
     setSlotWinFlash(false);
-    setSlotMessage("回転中…！");
-    setReelSpinning([true, true, true]);
+    setSlotMessage("回転中！ STOPボタンで目押し or 自動停止");
 
     const finalReels: [number, number, number] = [
       drawWeightedSlotSymbol(),
       drawWeightedSlotSymbol(),
       drawWeightedSlotSymbol(),
     ];
+    slotTargetRef.current = [...finalReels] as [number, number, number];
+    slotStoppedRef.current = [false, false, false];
+    setReelSpinning([true, true, true]);
 
-    // Fast visual cycling while reels are spinning
-    const spinInterval = window.setInterval(() => {
+    slotTickerRef.current = window.setInterval(() => {
       setReels((prev) => [
-        Math.floor(Math.random() * SLOT_SYMBOLS.length),
-        Math.floor(Math.random() * SLOT_SYMBOLS.length),
-        Math.floor(Math.random() * SLOT_SYMBOLS.length),
-      ].map((v, idx) => (idx === 0 ? v : prev[idx])) as [number, number, number]);
-    }, 75);
-
-    // Properly cycle only still-spinning reels
-    window.clearInterval(spinInterval);
-    let stopped = [false, false, false];
-    const ticker = window.setInterval(() => {
-      setReels((prev) => [
-        stopped[0] ? finalReels[0] : (prev[0] + 1) % SLOT_SYMBOLS.length,
-        stopped[1] ? finalReels[1] : (prev[1] + 2) % SLOT_SYMBOLS.length,
-        stopped[2] ? finalReels[2] : (prev[2] + 3) % SLOT_SYMBOLS.length,
+        slotStoppedRef.current[0] ? slotTargetRef.current[0] : (prev[0] + 1) % SLOT_SYMBOLS.length,
+        slotStoppedRef.current[1] ? slotTargetRef.current[1] : (prev[1] + 1) % SLOT_SYMBOLS.length,
+        slotStoppedRef.current[2] ? slotTargetRef.current[2] : (prev[2] + 1) % SLOT_SYMBOLS.length,
       ]);
-    }, 70);
+    }, 68);
 
-    const t1 = window.setTimeout(() => {
-      stopped[0] = true;
-      setReelSpinning([false, true, true]);
-      setReels((prev) => [finalReels[0], prev[1], prev[2]]);
-      if (!isMuted) audio.playSelect();
-    }, 550);
-
-    const t2 = window.setTimeout(() => {
-      stopped[1] = true;
-      setReelSpinning([false, false, true]);
-      setReels((prev) => [finalReels[0], finalReels[1], prev[2]]);
-      if (!isMuted) audio.playSelect();
-    }, 980);
-
-    const t3 = window.setTimeout(() => {
-      stopped[2] = true;
-      window.clearInterval(ticker);
-      setReelSpinning([false, false, false]);
-      setReels(finalReels);
-
-      const [r0, r1, r2] = finalReels;
-      if (r0 === r1 && r1 === r2) {
-        const sym = SLOT_SYMBOLS[r0];
-        const win = slotBet * sym.mult3;
-        setSlotWinFlash(true);
-        if (!isMuted) audio.playFanfare();
-        confetti({
-          particleCount: sym.id === "star7" ? 110 : 70,
-          spread: 80,
-          origin: { y: 0.55 },
-          colors: ["#fde047", sym.color, "#ffffff"],
-        });
-        onGoldChange(win, `ギルドカジノ「ラッキースロット」で${sym.label}3揃い！ +${win.toLocaleString()}G 獲得！`);
-        setSlotMessage(`大当たり！ ${sym.label}3揃い（×${sym.mult3}） +${win.toLocaleString()}G！`);
-      } else if (r0 === r1 || r1 === r2 || r0 === r2) {
-        const win = Math.round(slotBet * 1.5);
-        setSlotWinFlash(true);
-        if (!isMuted) audio.playCoin();
-        onGoldChange(win);
-        setSlotMessage(`2揃いボーナス（×1.5） +${win.toLocaleString()}G！`);
-      } else {
-        if (!isMuted) audio.playError();
-        setSlotMessage("ハズレ… もう一回挑戦しよう！");
-      }
-    }, 1450);
-
-    slotTimersRef.current = [ticker as unknown as number, t1, t2, t3];
+    // Automatic sequential reel stops if player doesn't press STOP manually
+    const t1 = window.setTimeout(() => handleStopReel(0, false), 950);
+    const t2 = window.setTimeout(() => handleStopReel(1, false), 1550);
+    const t3 = window.setTimeout(() => handleStopReel(2, false), 2250);
+    slotTimersRef.current = [t1, t2, t3];
   };
 
   // ================= CODE LANGUAGE QUIZ HANDLERS =================
@@ -476,38 +506,29 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
       <div
         className="absolute inset-0 bg-cover bg-center transition-all duration-300"
         style={{
-          backgroundImage: activeGame === "HIGHLOW" ? "url('/casino-parlor.jpg')" : "url('/casino-hall.jpg')",
+          backgroundImage:
+            activeGame === "HIGHLOW"
+              ? "url('/casino-parlor.jpg')"
+              : activeGame === "SLOT"
+              ? "url('/casino-slot-cabinet.jpg')"
+              : "url('/casino-hall.jpg')",
         }}
       />
       <div
         className={`absolute inset-0 pointer-events-none transition-opacity duration-300 ${
-          activeGame === "HALL"
-            ? "bg-gradient-to-b from-black/30 via-transparent to-black/35"
+          activeGame === "HALL" || activeGame === "SLOT"
+            ? "bg-gradient-to-b from-black/20 via-transparent to-black/25"
             : "bg-gradient-to-b from-black/62 via-black/35 to-black/75"
         }`}
       />
 
-      {/* Top Header Strip */}
-      <div className="relative z-10 pt-4 px-8 flex items-center justify-end gap-3">
-        {activeGame !== "HALL" && (
-          <button
-            type="button"
-            onClick={() => {
-              if (isSlotBusy) return;
-              if (!isMuted) audio.playSelect();
-              setStatusBanner("");
-              setActiveGame("HALL");
-            }}
-            className="mf-btn-blue px-4 pt-1.5 pb-2.5 text-xs font-black cursor-pointer"
-          >
-            ゲーム選択へ戻る
-          </button>
-        )}
-        <div className="bg-black/75 border border-amber-300/45 px-4 py-1.5 flex items-center gap-2 text-sm font-black text-amber-200">
+      {/* Top Header Strip (Top-left global button handles stepping back one level cleanly!) */}
+      <div className="relative z-20 pt-4 px-8 flex items-center justify-end gap-3 pointer-events-none">
+        <div className="bg-black/75 border border-amber-300/45 px-4 py-1.5 flex items-center gap-2 text-sm font-black text-amber-200 pointer-events-auto">
           <Trophy className="w-4 h-4 text-amber-300" />
           <span>最高連勝 {bestStreak}回</span>
         </div>
-        <div className="bg-black/75 border border-amber-300/45 px-4 py-1.5 flex items-center gap-2 text-sm font-black text-yellow-300 font-mono">
+        <div className="bg-black/75 border border-amber-300/45 px-4 py-1.5 flex items-center gap-2 text-sm font-black text-yellow-300 font-mono pointer-events-auto">
           <Coins className="w-4 h-4 text-yellow-400" />
           <span>{gold.toLocaleString()} G</span>
         </div>
@@ -729,100 +750,192 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
         </div>
       )}
 
-      {/* ==================== 2. LUCKY SLOT ==================== */}
+      {/* ==================== 2. BESPOKE 3D CABINET LUCKY SLOT ==================== */}
       {activeGame === "SLOT" && (
-        <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-8 pb-6 gap-4 max-w-[920px] w-full mx-auto">
-          <div className="text-center">
-            <h2 className="text-2xl md:text-3xl font-black text-amber-100 ps2-text-outline tracking-wider">
-              ラッキースロット
-            </h2>
-            <p className="text-xs md:text-sm font-bold text-amber-100/85 ps2-text-outline mt-0.5">
-              3つ揃いで最大 ×25倍！ 2つ揃いでも ×1.5倍ボーナス！
-            </p>
+        <div className="absolute inset-0 z-10 pointer-events-none select-none">
+          {/* LEFT WALL: Compact Gold-Trimmed Payout Table */}
+          <div className="absolute left-[3.5%] top-[24%] w-[21%] bg-black/78 border-2 border-[#b7894a]/80 p-3.5 shadow-2xl pointer-events-auto">
+            <div className="text-xs font-black text-amber-300 tracking-wider border-b border-amber-300/30 pb-1.5 mb-2 text-center">
+              配当表（3つ揃い）
+            </div>
+            <div className="space-y-1.5 text-xs font-black">
+              {SLOT_SYMBOLS.map((s) => (
+                <div key={s.id} className="flex items-center justify-between text-amber-50">
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: s.color }} />
+                    <span>{s.label}</span>
+                  </span>
+                  <span className="font-mono text-amber-300">×{s.mult3}</span>
+                </div>
+              ))}
+              <div className="pt-1.5 border-t border-white/15 flex items-center justify-between text-emerald-300">
+                <span>2つ揃い</span>
+                <span className="font-mono">×1.5</span>
+              </div>
+            </div>
           </div>
 
-          {/* Payout Legend Strip */}
-          <div className="flex items-center justify-center gap-3 flex-wrap bg-black/70 border border-amber-400/40 px-4 py-2 text-xs font-black text-amber-100">
-            {SLOT_SYMBOLS.map((s) => (
-              <span key={s.id} className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: s.color }} />
-                <span>{s.label}</span>
-                <span className="text-amber-300 font-mono">×{s.mult3}</span>
-              </span>
-            ))}
+          {/* CABINET TOP MARQUEE TITLE & WIN STATUS (Inside crimson-gold crest y=14%..24%) */}
+          <div className="absolute left-1/2 -translate-x-1/2 top-[13.5%] w-[30%] text-center pointer-events-none">
+            <div
+              className={`text-xl md:text-2xl font-black tracking-widest ps2-text-outline transition-all ${
+                slotWinFlash ? "text-yellow-200 scale-110" : "text-amber-100"
+              }`}
+            >
+              {isSlotReach ? "リーチ！！" : "ラッキースロット"}
+            </div>
           </div>
 
-          {/* 3-Reel Wooden & Brass Slot Machine Frame */}
+          {/* CABINET RECESSED 3-REEL CURVED DRUM BAY (Exact match to dark obsidian bay: x=36.3%..63.7%, y=33.3%..55.5%) */}
           <div
-            className={`w-full max-w-[640px] bg-gradient-to-b from-[#3d2614] via-[#27180c] to-[#1a0f08] border-4 p-6 shadow-[0_20px_44px_rgba(0,0,0,0.85)] transition-all ${
-              slotWinFlash ? "border-yellow-300 shadow-[0_0_36px_rgba(253,224,71,0.55)]" : "border-[#b7894a]"
+            className={`absolute left-[36.3%] top-[33.3%] w-[27.4%] h-[22.2%] overflow-hidden bg-[#0c0a08] border-2 transition-all ${
+              slotWinFlash
+                ? "border-yellow-300 shadow-[0_0_28px_rgba(253,224,71,0.85)]"
+                : isSlotReach
+                ? "border-amber-400 shadow-[0_0_22px_rgba(251,191,36,0.75)]"
+                : "border-[#8c642d]"
             }`}
           >
-            <div className="grid grid-cols-3 gap-4">
+            {/* 3 Vertical Curved Drums (Top Peek / Center Payline / Bottom Peek) */}
+            <div className="w-full h-full grid grid-cols-3 divide-x-2 divide-[#6b4d22]">
               {reels.map((symIdx, rIdx) => {
-                const sym = SLOT_SYMBOLS[symIdx] || SLOT_SYMBOLS[0];
+                const topSym = SLOT_SYMBOLS[(symIdx + SLOT_SYMBOLS.length - 1) % SLOT_SYMBOLS.length];
+                const midSym = SLOT_SYMBOLS[symIdx] || SLOT_SYMBOLS[0];
+                const botSym = SLOT_SYMBOLS[(symIdx + 1) % SLOT_SYMBOLS.length];
                 const spinning = reelSpinning[rIdx];
+                const isReachReel = isSlotReach && rIdx === 2;
                 return (
                   <div
                     key={rIdx}
-                    className={`h-[176px] border-2 border-amber-300/60 bg-gradient-to-b ${sym.bg} flex flex-col items-center justify-center gap-2 relative overflow-hidden`}
+                    className={`relative h-full flex flex-col items-center justify-between py-1 bg-gradient-to-b from-[#17120d] via-[#2b2016] to-[#17120d] overflow-hidden ${
+                      isReachReel ? "ring-2 ring-inset ring-yellow-300 animate-pulse" : ""
+                    }`}
                   >
-                    <div className={spinning ? "animate-bounce scale-95 opacity-80" : "transition-transform duration-150 scale-105"}>
-                      {renderSlotIcon(sym.id, sym.color)}
+                    {/* Top Peek Symbol */}
+                    <div className="opacity-35 scale-[0.42] -my-4 pointer-events-none">
+                      {renderSlotIcon(topSym.id, topSym.color)}
                     </div>
-                    <span className="text-xs font-black text-white ps2-text-outline">
-                      {spinning ? "・・・" : sym.label}
-                    </span>
+                    {/* Center Payline Active Symbol */}
+                    <div
+                      className={`flex flex-col items-center justify-center transition-transform duration-100 ${
+                        spinning ? "translate-y-1 scale-90 opacity-85" : "scale-100"
+                      }`}
+                    >
+                      <div className="scale-90">{renderSlotIcon(midSym.id, midSym.color)}</div>
+                      <span className="text-[10px] font-black text-amber-100 ps2-text-outline -mt-1">
+                        {spinning ? "・・・" : midSym.label}
+                      </span>
+                    </div>
+                    {/* Bottom Peek Symbol */}
+                    <div className="opacity-35 scale-[0.42] -my-4 pointer-events-none">
+                      {renderSlotIcon(botSym.id, botSym.color)}
+                    </div>
                   </div>
                 );
               })}
             </div>
 
-            {/* Result Message */}
-            <div className="mt-4 text-center text-base md:text-lg font-black text-amber-300 ps2-text-outline min-h-[28px]">
-              {slotMessage}
-            </div>
+            {/* Curved Drum Top & Bottom Shadow Vignette */}
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                background:
+                  "linear-gradient(180deg, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.0) 28%, rgba(0,0,0,0.0) 72%, rgba(0,0,0,0.75) 100%)",
+              }}
+            />
+            {/* Golden Center Payline Laser */}
+            <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[2px] bg-amber-300/65 pointer-events-none" />
+          </div>
 
-            {/* Bet Selector + Spin Button */}
-            <div className="mt-3 flex flex-col items-center gap-3">
-              <div className="flex items-center justify-center gap-2">
-                {SLOT_BETS.map((amt) => {
-                  const disabled = isSlotBusy || amt > gold;
-                  const active = slotBet === amt;
-                  return (
-                    <button
-                      key={amt}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => {
-                        if (!isMuted) audio.playSelect();
-                        setSlotBet(amt);
-                      }}
-                      className={`px-4 py-1.5 text-sm font-black border-2 transition-all ${
-                        disabled
-                          ? "bg-slate-900/60 border-slate-700 text-slate-500 cursor-not-allowed"
-                          : active
-                          ? "bg-amber-400 border-amber-100 text-slate-950 cursor-pointer"
-                          : "bg-black/60 border-amber-400/45 text-amber-100 hover:border-amber-300 cursor-pointer"
-                      }`}
-                    >
-                      {amt} G
-                    </button>
-                  );
-                })}
+          {/* INTERACTIVE PULL-DOWN BRASS LEVER ON RIGHT SIDE OF CABINET (x=70.2%, y=29%) */}
+          <button
+            type="button"
+            disabled={isSlotBusy || slotBet > gold}
+            onClick={handleSpinSlot}
+            className={`absolute left-[69.8%] top-[27%] w-[78px] h-[190px] pointer-events-auto flex flex-col items-center justify-end group ${
+              isSlotBusy || slotBet > gold ? "cursor-not-allowed opacity-75" : "cursor-pointer"
+            }`}
+            title="レバーを引いてスピン！"
+          >
+            {/* Brass Side Socket Attached to Cabinet */}
+            <div className="absolute left-0 bottom-[26px] w-7 h-12 rounded-r-lg bg-gradient-to-b from-amber-300 via-amber-600 to-amber-900 border-2 border-amber-200/80 shadow-lg" />
+            {/* Pivoting Metallic Lever Arm + Glossy Crimson Ruby Ball */}
+            <div
+              className="relative flex flex-col items-center origin-bottom transition-transform duration-300 ease-out"
+              style={{
+                transform: leverPulled
+                  ? "translateX(14px) translateY(58px) scaleY(0.52) rotate(16deg)"
+                  : "translateX(14px) translateY(-10px) scaleY(1) rotate(0deg)",
+              }}
+            >
+              {/* Glossy Ruby Handle Ball */}
+              <div className="w-12 h-12 rounded-full bg-gradient-to-br from-rose-300 via-red-600 to-rose-950 border-2 border-amber-200/85 shadow-[0_6px_16px_rgba(0,0,0,0.85)] group-hover:brightness-115 flex items-center justify-center">
+                <div className="w-3.5 h-3.5 rounded-full bg-white/55 -translate-x-2 -translate-y-2" />
               </div>
-
-              <button
-                type="button"
-                disabled={isSlotBusy || slotBet > gold}
-                onClick={handleSpinSlot}
-                className={`mf-btn-gold px-12 pt-2.5 pb-3.5 text-base font-black tracking-widest ${
-                  isSlotBusy || slotBet > gold ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
-                }`}
-              >
-                {isSlotBusy ? "回転中…" : `スピン！（${slotBet}G）`}
-              </button>
+              {/* Polished Brass Shaft */}
+              <div className="w-3.5 h-24 bg-gradient-to-r from-amber-200 via-amber-400 to-amber-800 border-x border-amber-950 shadow-md" />
             </div>
+            <span className="mt-1 px-2.5 py-0.5 bg-black/80 border border-amber-300/70 text-[11px] font-black text-amber-200 whitespace-nowrap">
+              {isSlotBusy ? "回転中" : "レバーを引く"}
+            </span>
+          </button>
+
+          {/* CABINET CONTROL DECK (x=31%..69%, y=60.5%..72%): 3 Manual STOP Buttons + Bet Chips */}
+          <div className="absolute left-[32%] top-[59.8%] w-[36%] flex flex-col items-center gap-2 pointer-events-auto">
+            {/* 3 Physical Arcade STOP Buttons (Press to stop each reel manually!) */}
+            <div className="grid grid-cols-3 gap-4 w-[82%]">
+              {([0, 1, 2] as const).map((rIdx) => {
+                const canStop = reelSpinning[rIdx];
+                return (
+                  <button
+                    key={rIdx}
+                    type="button"
+                    disabled={!canStop}
+                    onClick={() => handleStopReel(rIdx, true)}
+                    className={`py-1.5 text-xs font-black tracking-wider border-2 rounded-sm transition-all shadow-md ${
+                      canStop
+                        ? "bg-gradient-to-b from-rose-500 to-red-700 hover:from-rose-400 hover:to-red-600 border-amber-200 text-white cursor-pointer active:translate-y-0.5"
+                        : "bg-stone-800/90 border-stone-600 text-stone-500 cursor-default"
+                    }`}
+                  >
+                    STOP
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Bet Selector Row + Quick Spin Button on Control Deck */}
+            <div className="flex items-center justify-center gap-1.5 mt-1">
+              {SLOT_BETS.map((amt) => {
+                const disabled = isSlotBusy || amt > gold;
+                const active = slotBet === amt;
+                return (
+                  <button
+                    key={amt}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => {
+                      if (!isMuted) audio.playSelect();
+                      setSlotBet(amt);
+                    }}
+                    className={`px-3 py-1 text-xs font-black border-2 transition-all ${
+                      disabled
+                        ? "bg-stone-900/70 border-stone-700 text-stone-500 cursor-not-allowed"
+                        : active
+                        ? "bg-amber-400 border-amber-100 text-slate-950 cursor-pointer"
+                        : "bg-black/75 border-amber-400/50 text-amber-100 hover:border-amber-300 cursor-pointer"
+                    }`}
+                  >
+                    {amt}G
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* BOTTOM STATUS MESSAGE OVER COIN TRAY AREA */}
+          <div className="absolute left-1/2 -translate-x-1/2 bottom-[2.5%] bg-black/82 border border-amber-300/60 px-6 py-1.5 text-sm md:text-base font-black text-amber-200 ps2-text-outline whitespace-nowrap pointer-events-none">
+            {slotMessage}
           </div>
         </div>
       )}

@@ -46,6 +46,7 @@ import {
 import type { EditorPrefs, EditorThemeId, EditorThemePalette } from "../utils/editorPrefs";
 import { MarkdownViewer } from "./MarkdownViewer";
 import { MonsterRenderer } from "./MonsterRenderer";
+import { LiveCodeDuel } from "./LiveCodeDuel";
 import { getBattleArtById, type BattleArtId } from "../utils/battleArts";
 import { audio } from "../utils/audio";
 
@@ -66,7 +67,7 @@ interface BattleArenaProps {
   onClose: () => void;
 }
 
-type ArenaPhase = "LOBBY" | "MATCHING" | "BRIEFING" | "FIGHTING" | "FINISHER" | "RESULT";
+type ArenaPhase = "LOBBY" | "MATCHING" | "BRIEFING" | "FIGHTING" | "FINISHER" | "RESULT" | "LIVE_CODE";
 
 const CUP_RANK_LABELS: Record<CupId, string> = {
   BRONZE: "D ブロンズ",
@@ -169,8 +170,8 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [findQuery, setFindQuery] = useState("");
   const findInputRef = useRef<HTMLInputElement | null>(null);
-  const [hoveredLobbyTile, setHoveredLobbyTile] = useState<"RANDOM" | "RANKED" | "CUSTOM" | "EDITOR">("RANDOM");
-  const [ruleHelpMode, setRuleHelpMode] = useState<"RANDOM" | "RANKED" | "CUSTOM" | null>(null);
+  const [hoveredLobbyTile, setHoveredLobbyTile] = useState<"RANDOM" | "RANKED" | "CUSTOM" | "EDITOR" | "LIVE_CODE">("RANDOM");
+  const [ruleHelpMode, setRuleHelpMode] = useState<"RANDOM" | "RANKED" | "CUSTOM" | "LIVE_CODE" | null>(null);
   const [countdownNum, setCountdownNum] = useState<number | "GO" | null>(null);
   const [briefingAutoSec, setBriefingAutoSec] = useState<number>(10);
   const [exitConfirmMode, setExitConfirmMode] = useState<"CANCEL_MATCH" | "FORFEIT" | null>(null);
@@ -1081,7 +1082,45 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                 </button>
               </div>
 
-              {/* 3. 3D BRONZE-STONE PLAQUE: カスタム指名 */}
+              {/* 3. 3D BRONZE-STONE PLAQUE: AIプログラム対戦 (NEW Real-Time Live Coding Battle!) */}
+              <div
+                onMouseEnter={() => setHoveredLobbyTile("LIVE_CODE")}
+                onClick={() => {
+                  if (!isMuted) audio.playConfirm();
+                  setPhase("LIVE_CODE");
+                }}
+                role="button"
+                tabIndex={0}
+                className={`w-full h-[84px] px-11 flex items-center justify-between gap-3 cursor-pointer select-none transition-all duration-150 ${
+                  hoveredLobbyTile === "LIVE_CODE"
+                    ? "brightness-120 drop-shadow-[0_0_12px_rgba(56,189,248,0.5)]"
+                    : "hover:brightness-115 drop-shadow-[0_8px_12px_rgba(0,0,0,0.65)]"
+                }`}
+                style={{
+                  background: "url('/ui/arena-tile-sub-v2.png') center / 100% 100% no-repeat",
+                }}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <FileCode2 className="w-6 h-6 text-sky-300 shrink-0" />
+                  <span className="text-2xl md:text-[26px] font-black text-white ps2-text-outline whitespace-nowrap">
+                    AIプログラム対戦
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!isMuted) audio.playSelect();
+                    setRuleHelpMode("LIVE_CODE");
+                  }}
+                  className="w-8 h-8 rounded-full bg-black/60 hover:bg-amber-400 hover:text-black border-2 border-amber-300/80 text-amber-200 font-black text-base flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                  title="AIプログラム対戦のルールを見る"
+                >
+                  ?
+                </button>
+              </div>
+
+              {/* 4. 3D BRONZE-STONE PLAQUE: カスタム指名 */}
               <div
                 onMouseEnter={() => setHoveredLobbyTile("CUSTOM")}
                 onClick={() => {
@@ -1194,6 +1233,8 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                       ? "ランダムOSS戦のルール"
                       : ruleHelpMode === "RANKED"
                       ? "リーグ戦のルール"
+                      : ruleHelpMode === "LIVE_CODE"
+                      ? "AIプログラム対戦のルール"
                       : "カスタム指名のルール"}
                   </div>
                   <button
@@ -1221,6 +1262,13 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                       <p>・Dブロンズ〜Sレジェンドの4つの帯ごとに厳選された有名OSSリポジトリと戦う公式戦です。</p>
                       <p>・帯が高いほどライバルの探索スピードが上がり、勝利時の賞金（G）とランクPTも大きくなります。</p>
                       <p>・カード右上の帯バッジをクリックすると難易度帯を切り替えられます。</p>
+                    </>
+                  )}
+                  {ruleHelpMode === "LIVE_CODE" && (
+                    <>
+                      <p>・最初に <span className="text-amber-300">25秒の事前プログラミング時間</span> が与えられます（即スタートも可能）。</p>
+                      <p>・モンスターの思考関数 <span className="text-sky-300">decideAction(me, enemy, turn)</span> を書き、行動（ATTACK / HEAVY / GUARD / CHARGE / SPECIAL / HEAL）を返します。</p>
+                      <p>・戦闘開始後も <span className="text-emerald-300">リアルタイムでコードを書き換えて Ctrl+Enter で即反映</span> できます！相手の「溜め中！」を見て防御カウンターへ切り替えるなど、ライブコーディングで勝利を掴みましょう。</p>
                     </>
                   )}
                   {ruleHelpMode === "CUSTOM" && (
@@ -1318,6 +1366,28 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* ==================== PHASE: REAL-TIME LIVE-CODING AI DUEL ==================== */}
+      {phase === "LIVE_CODE" && (
+        <LiveCodeDuel
+          monster={monster}
+          isMuted={isMuted}
+          equippedBattleArt={equippedBattleArt}
+          onFinish={(res) => {
+            onBattleComplete({
+              won: res.won,
+              rival: res.rival,
+              rewardGold: res.rewardGold,
+              rewardRp: res.rewardRp,
+              popularityGain: res.won ? 5 : 2,
+            });
+          }}
+          onBackToLobby={() => {
+            if (!isMuted) audio.playSelect();
+            setPhase("LOBBY");
+          }}
+        />
       )}
 
       {/* ==================== PHASE 1.5: ONLINE MATCHMAKING & MATCH FOUND VS CUT-IN ==================== */}
