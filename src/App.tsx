@@ -470,7 +470,9 @@ export default function App() {
     }
     if (screen === "SUMMON" || ranchSubScreen === "SHRINE") {
       audio.setZoneBgm(null);
-    } else if (ranchSubScreen === "SHOP" || ranchSubScreen === "CASINO") {
+    } else if (ranchSubScreen === "CASINO") {
+      audio.setZoneBgm("casino");
+    } else if (ranchSubScreen === "SHOP") {
       audio.setZoneBgm("shop");
     } else if (
       ranchSubScreen === "BATTLE" ||

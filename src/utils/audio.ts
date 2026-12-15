@@ -1,7 +1,7 @@
 // Hybrid Real-MP3 + Web Audio Sound Effects & Ambient Soundscape Manager
 
 export type AmbienceZone = "ranch" | "town" | "shrine" | null;
-export type BgmZone = "shop" | "arena" | "battle" | "ranch" | "town" | null;
+export type BgmZone = "shop" | "arena" | "battle" | "ranch" | "town" | "casino" | null;
 
 const AMBIENCE_FILES: Record<Exclude<AmbienceZone, null>, { src: string; volume: number }> = {
   ranch: { src: "/sfx/amb_ranch.mp3", volume: 0.065 },
@@ -15,6 +15,7 @@ const BGM_FILES: Record<Exclude<BgmZone, null>, { src: string; volume: number }>
   battle: { src: "/sfx/bgm_battle.mp3", volume: 0.09 },
   ranch: { src: "/sfx/bgm_ranch.mp3", volume: 0.10 },
   town: { src: "/sfx/bgm_town.mp3", volume: 0.11 },
+  casino: { src: "/sfx/bgm_casino.mp3", volume: 0.12 },
 };
 
 class AudioSynth {

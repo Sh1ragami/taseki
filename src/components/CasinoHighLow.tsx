@@ -62,14 +62,61 @@ const SLOT_SYMBOLS: SlotSymbol[] = [
   { id: "coin", label: "コイン", mult3: 4, color: "#facc15", bg: "from-yellow-600/30 to-stone-900/60", weight: 6 },
 ];
 
-function drawWeightedSlotSymbol(): number {
-  const total = SLOT_SYMBOLS.reduce((s, x) => s + x.weight, 0);
-  let r = Math.random() * total;
-  for (let i = 0; i < SLOT_SYMBOLS.length; i++) {
-    r -= SLOT_SYMBOLS[i].weight;
-    if (r <= 0) return i;
+const DEFAULT_SLOT_AI_CODE = `// 毎フレーム(50ms)呼ばれるブレーキ制御関数
+// true を返すとそのリールにブレーキ発動！
+// ※慣性とモーター熱(heat)で数コマ滑ってから止まります
+// 引数: reelIdx(0..2), pos(0..6連続値), speed(コマ/秒),
+//       locked(確定済み図柄配列), heat(0..1), elapsedMs
+if (reelIdx === 0) {
+  return elapsedMs > 800;
+}
+if (reelIdx === 1) {
+  return elapsedMs > 1450;
+}
+return elapsedMs > 2100;`;
+
+type SlotBrakeFn = (
+  reelIdx: number,
+  pos: number,
+  speed: number,
+  locked: number[],
+  heat: number,
+  elapsedMs: number
+) => boolean;
+
+function compileSlotAI(source: string): { fn: SlotBrakeFn | null; error: string | null } {
+  try {
+    const raw = new Function(
+      "reelIdx",
+      "pos",
+      "speed",
+      "locked",
+      "heat",
+      "elapsedMs",
+      `"use strict";\n${source}`
+    ) as SlotBrakeFn;
+    // Dry-run check
+    raw(0, 1.25, 11.5, [], 0.2, 500);
+    return {
+      fn: (reelIdx, pos, speed, locked, heat, elapsedMs) => {
+        try {
+          return Boolean(raw(reelIdx, pos, speed, [...locked], heat, elapsedMs));
+        } catch {
+          return false;
+        }
+      },
+      error: null,
+    };
+  } catch (err: any) {
+    return { fn: null, error: err?.message || "構文エラーがあります" };
   }
-  return SLOT_SYMBOLS.length - 1;
+}
+
+/** Box-Muller approximate Gaussian noise for irreducible mechanical brake jitter */
+function gaussianNoise(stdDev: number): number {
+  const u1 = Math.max(1e-6, Math.random());
+  const u2 = Math.random();
+  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2) * stdDev;
 }
 
 function renderSlotIcon(id: string, color: string) {
@@ -119,18 +166,40 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const revealRafRef = useRef<number | null>(null);
 
-  // ================= 2. LUCKY SLOT STATE =================
+  // ================= 2. LUCKY SLOT STATE (Physical Brake-Control + Hackable AI!) =================
   const [slotBet, setSlotBet] = useState<number>(() => (gold >= 50 ? 50 : 20));
   const [reels, setReels] = useState<[number, number, number]>([0, 1, 2]);
   const [reelSpinning, setReelSpinning] = useState<[boolean, boolean, boolean]>([false, false, false]);
   const [leverPulled, setLeverPulled] = useState<boolean>(false);
   const [slotMessage, setSlotMessage] = useState<string>("右のレバーを引いてスタート！");
   const [slotWinFlash, setSlotWinFlash] = useState<boolean>(false);
+  const [isSlotHackOpen, setIsSlotHackOpen] = useState<boolean>(false);
+  const [slotAiEnabled, setSlotAiEnabled] = useState<boolean>(false);
+  const [slotCode, setSlotCode] = useState<string>(DEFAULT_SLOT_AI_CODE);
+  const [slotCodeError, setSlotCodeError] = useState<string | null>(null);
+  const [slotCodeToast, setSlotCodeToast] = useState<string>("");
+  const [slotHeat, setSlotHeat] = useState<number>(0.12);
+  const [lastBrakeSlip, setLastBrakeSlip] = useState<number | null>(null);
+
   const slotTimersRef = useRef<number[]>([]);
+  const slotPosRef = useRef<[number, number, number]>([0, 1, 2]);
+  const slotSpeedRef = useRef<[number, number, number]>([12, 13, 14]);
   const slotTargetRef = useRef<[number, number, number]>([0, 1, 2]);
   const slotStoppedRef = useRef<[boolean, boolean, boolean]>([true, true, true]);
+  const slotLockedRef = useRef<number[]>([]);
   const slotTickerRef = useRef<number | null>(null);
   const slotStakeRef = useRef<number>(50);
+  const slotStartTsRef = useRef<number>(0);
+  const slotAiFnRef = useRef<SlotBrakeFn>(compileSlotAI(DEFAULT_SLOT_AI_CODE).fn!);
+  const slotAiEnabledRef = useRef<boolean>(false);
+  const slotHeatRef = useRef<number>(0.12);
+
+  useEffect(() => {
+    slotAiEnabledRef.current = slotAiEnabled;
+  }, [slotAiEnabled]);
+  useEffect(() => {
+    slotHeatRef.current = slotHeat;
+  }, [slotHeat]);
 
   // ================= 3. CODE LANGUAGE QUIZ STATE =================
   const [quizPhase, setQuizPhase] = useState<QuizPhase>("BET");
@@ -309,16 +378,43 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
     }
   };
 
-  const handleStopReel = (reelIdx: 0 | 1 | 2, useManualSymbol = false) => {
+  const handleApplySlotCode = () => {
+    const compiled = compileSlotAI(slotCode);
+    if (compiled.error || !compiled.fn) {
+      setSlotCodeError(compiled.error);
+      if (!isMuted) audio.playError();
+      return;
+    }
+    setSlotCodeError(null);
+    slotAiFnRef.current = compiled.fn;
+    setSlotAiEnabled(true);
+    if (!isMuted) audio.playConfirm();
+    setSlotCodeToast("制御プログラムを適用（AIブレーキ ON）");
+    window.setTimeout(() => setSlotCodeToast(""), 1800);
+  };
+
+  const handleStopReel = (reelIdx: 0 | 1 | 2, _useManualSymbol = false) => {
     if (slotStoppedRef.current[reelIdx]) return;
     slotStoppedRef.current[reelIdx] = true;
     if (!isMuted) audio.playSelect();
 
+    // Real physical inertia + thermal brake-pad jitter -> impossible to cheese to 100%, yet predictive math boosts EV!
+    const curPos = slotPosRef.current[reelIdx];
+    const curSpeed = slotSpeedRef.current[reelIdx];
+    const heat = slotHeatRef.current;
+    const deterministicSlip = curSpeed * (0.21 + 0.05 * heat);
+    const jitter = gaussianNoise(0.36 + 0.16 * heat);
+    const totalSlip = Math.max(0.15, deterministicSlip + jitter);
+    const landedSymbol = Math.floor((((curPos + totalSlip) % SLOT_SYMBOLS.length) + SLOT_SYMBOLS.length) % SLOT_SYMBOLS.length);
+
+    setLastBrakeSlip(Number(totalSlip.toFixed(2)));
+    slotTargetRef.current[reelIdx] = landedSymbol;
+    slotPosRef.current[reelIdx] = landedSymbol;
+    slotLockedRef.current = [...slotLockedRef.current, landedSymbol];
+
     setReels((prev) => {
       const next: [number, number, number] = [...prev] as [number, number, number];
-      // Manual stop locks the currently rolling symbol for authentic 目押し feel!
-      next[reelIdx] = useManualSymbol ? prev[reelIdx] : slotTargetRef.current[reelIdx];
-      slotTargetRef.current[reelIdx] = next[reelIdx];
+      next[reelIdx] = landedSymbol;
       return next;
     });
 
@@ -332,7 +428,7 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
       clearSlotTimers();
       window.setTimeout(() => {
         finalizeSlotResult(slotTargetRef.current, slotStakeRef.current);
-      }, 120);
+      }, 140);
     }
   };
 
@@ -344,7 +440,6 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
       return;
     }
     clearSlotTimers();
-    // Physical pull-down lever animation + mechanical sound!
     setLeverPulled(true);
     window.setTimeout(() => setLeverPulled(false), 380);
     if (!isMuted) audio.playDoorOpen();
@@ -352,29 +447,77 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
     onGoldChange(-slotBet);
     slotStakeRef.current = slotBet;
     setSlotWinFlash(false);
-    setSlotMessage("回転中！ STOPボタンで目押し or 自動停止");
 
-    const finalReels: [number, number, number] = [
-      drawWeightedSlotSymbol(),
-      drawWeightedSlotSymbol(),
-      drawWeightedSlotSymbol(),
+    // Thermal drift: rapid spins warm up the motor (slightly higher jitter), slowly cools down
+    const nextHeat = Math.min(0.95, Math.max(0.08, slotHeatRef.current * 0.72 + 0.24));
+    slotHeatRef.current = nextHeat;
+    setSlotHeat(nextHeat);
+
+    setSlotMessage(
+      slotAiEnabledRef.current
+        ? "AIブレーキ制御で稼働中…（手動STOPも可）"
+        : "回転中！ STOPボタンで目押し or 自動停止"
+    );
+
+    // Continuous initial drum positions & slightly varied angular speeds per spin
+    slotPosRef.current = [
+      Math.random() * SLOT_SYMBOLS.length,
+      Math.random() * SLOT_SYMBOLS.length,
+      Math.random() * SLOT_SYMBOLS.length,
     ];
-    slotTargetRef.current = [...finalReels] as [number, number, number];
+    slotSpeedRef.current = [
+      10.8 + Math.random() * 2.6,
+      11.6 + Math.random() * 2.8,
+      12.4 + Math.random() * 3.0,
+    ];
     slotStoppedRef.current = [false, false, false];
+    slotLockedRef.current = [];
+    slotStartTsRef.current = performance.now();
     setReelSpinning([true, true, true]);
 
+    const dtSec = 0.05; // 50ms physics & AI control tick
     slotTickerRef.current = window.setInterval(() => {
-      setReels((prev) => [
-        slotStoppedRef.current[0] ? slotTargetRef.current[0] : (prev[0] + 1) % SLOT_SYMBOLS.length,
-        slotStoppedRef.current[1] ? slotTargetRef.current[1] : (prev[1] + 1) % SLOT_SYMBOLS.length,
-        slotStoppedRef.current[2] ? slotTargetRef.current[2] : (prev[2] + 1) % SLOT_SYMBOLS.length,
-      ]);
-    }, 68);
+      const elapsedMs = performance.now() - slotStartTsRef.current;
 
-    // Automatic sequential reel stops if player doesn't press STOP manually
-    const t1 = window.setTimeout(() => handleStopReel(0, false), 950);
-    const t2 = window.setTimeout(() => handleStopReel(1, false), 1550);
-    const t3 = window.setTimeout(() => handleStopReel(2, false), 2250);
+      // Advance continuous angular position & apply subtle nonlinear friction
+      for (let i = 0; i < 3; i++) {
+        if (!slotStoppedRef.current[i]) {
+          slotSpeedRef.current[i] = Math.max(6.2, slotSpeedRef.current[i] * 0.996);
+          slotPosRef.current[i] =
+            (slotPosRef.current[i] + slotSpeedRef.current[i] * dtSec) % SLOT_SYMBOLS.length;
+        }
+      }
+
+      // Update visible discrete symbols
+      setReels([
+        slotStoppedRef.current[0] ? slotTargetRef.current[0] : Math.floor(slotPosRef.current[0]),
+        slotStoppedRef.current[1] ? slotTargetRef.current[1] : Math.floor(slotPosRef.current[1]),
+        slotStoppedRef.current[2] ? slotTargetRef.current[2] : Math.floor(slotPosRef.current[2]),
+      ]);
+
+      // If user AI Brake Control is enabled, query user's shouldStop() for the next active reel in order (0 -> 1 -> 2)
+      if (slotAiEnabledRef.current) {
+        const nextReelIdx = !slotStoppedRef.current[0] ? 0 : !slotStoppedRef.current[1] ? 1 : !slotStoppedRef.current[2] ? 2 : -1;
+        if (nextReelIdx !== -1 && elapsedMs >= 260) {
+          const shouldBrake = slotAiFnRef.current(
+            nextReelIdx,
+            slotPosRef.current[nextReelIdx],
+            slotSpeedRef.current[nextReelIdx],
+            slotLockedRef.current,
+            slotHeatRef.current,
+            elapsedMs
+          );
+          if (shouldBrake) {
+            handleStopReel(nextReelIdx as 0 | 1 | 2, true);
+          }
+        }
+      }
+    }, 50);
+
+    // Failsafe auto-stops (longer when AI mode is active so AI has room to wait for optimal timing)
+    const t1 = window.setTimeout(() => handleStopReel(0, false), slotAiEnabledRef.current ? 3200 : 1050);
+    const t2 = window.setTimeout(() => handleStopReel(1, false), slotAiEnabledRef.current ? 4800 : 1700);
+    const t3 = window.setTimeout(() => handleStopReel(2, false), slotAiEnabledRef.current ? 6400 : 2400);
     slotTimersRef.current = [t1, t2, t3];
   };
 
@@ -773,7 +916,88 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
                 <span className="font-mono">×1.5</span>
               </div>
             </div>
+
+            {/* Hackable Brake-Control Toggle Button */}
+            <button
+              type="button"
+              onClick={() => {
+                if (!isMuted) audio.playSelect();
+                setIsSlotHackOpen((v) => !v);
+              }}
+              className={`mt-3 w-full py-1.5 px-2 text-xs font-black border-2 flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                slotAiEnabled
+                  ? "bg-emerald-700/90 border-emerald-300 text-white"
+                  : "bg-slate-900/90 border-sky-400/70 text-sky-200 hover:border-amber-300"
+              }`}
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              <span>{isSlotHackOpen ? "制御パネルを閉じる" : slotAiEnabled ? "制御AI稼働中 (編集)" : "制御コードを改造"}</span>
+            </button>
           </div>
+
+          {/* RIGHT DRAWER: HACKABLE PHYSICAL BRAKE-CONTROL CONSOLE (When Open!) */}
+          {isSlotHackOpen && (
+            <div className="absolute right-[2%] top-[14%] bottom-[10%] w-[28%] bg-[#12161f]/95 border-2 border-sky-400/75 p-3.5 flex flex-col gap-2 shadow-2xl pointer-events-auto z-30">
+              <div className="flex items-center justify-between border-b border-white/15 pb-1.5">
+                <span className="text-xs font-black text-sky-300 flex items-center gap-1.5">
+                  <Code2 className="w-4 h-4" /> リールブレーキ制御AI
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSlotAiEnabled((v) => !v)}
+                  className={`px-2 py-0.5 text-[11px] font-black border cursor-pointer ${
+                    slotAiEnabled
+                      ? "bg-emerald-600 border-emerald-300 text-white"
+                      : "bg-slate-800 border-slate-500 text-slate-300"
+                  }`}
+                >
+                  {slotAiEnabled ? "AI ON" : "AI OFF"}
+                </button>
+              </div>
+
+              {/* Real-Time Telemetry Strip */}
+              <div className="grid grid-cols-2 gap-1.5 bg-black/55 border border-white/10 p-2 text-[11px] font-mono">
+                <div className="text-amber-200">
+                  熱量 heat: <span className="font-black">{slotHeat.toFixed(2)}</span>
+                </div>
+                <div className="text-sky-200">
+                  前回滑り: <span className="font-black">{lastBrakeSlip !== null ? `${lastBrakeSlip}コマ` : "--"}</span>
+                </div>
+              </div>
+
+              <div className="text-[11px] text-slate-300 leading-snug">
+                慣性滑り＋熱揺らぎがあるため100%必勝はできませんが、<code className="text-sky-300">pos</code>・<code className="text-sky-300">speed</code>・<code className="text-sky-300">locked[0]</code>・<code className="text-sky-300">heat</code> から停止位置を予測すると期待値が大きく上がります。
+              </div>
+
+              <textarea
+                value={slotCode}
+                onChange={(e) => setSlotCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    handleApplySlotCode();
+                  }
+                }}
+                spellCheck={false}
+                className="flex-1 w-full bg-[#1a1d24] border border-slate-600/80 p-2 font-mono text-xs text-sky-100 leading-relaxed outline-none resize-none select-text"
+              />
+
+              {slotCodeError && (
+                <div className="text-[11px] font-bold text-rose-400 leading-tight">{slotCodeError}</div>
+              )}
+              {slotCodeToast && (
+                <div className="text-[11px] font-bold text-emerald-300">{slotCodeToast}</div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleApplySlotCode}
+                className="mf-btn-gold w-full pt-1.5 pb-2.5 text-xs font-black cursor-pointer"
+              >
+                制御コードを適用 (Ctrl+Enter)
+              </button>
+            </div>
+          )}
 
           {/* CABINET TOP MARQUEE TITLE & WIN STATUS (Inside crimson-gold crest y=14%..24%) */}
           <div className="absolute left-1/2 -translate-x-1/2 top-[13.5%] w-[30%] text-center pointer-events-none">
