@@ -59,45 +59,58 @@ const SLOT_SYMBOLS: SlotSymbol[] = [
   { id: "coin", label: "コイン", mult3: 4, color: "#facc15", bg: "from-yellow-600/30 to-stone-900/60", weight: 6 },
 ];
 
-const DEFAULT_SLOT_AI_CODE = `// 毎フレーム(50ms)呼ばれるブレーキ制御関数
-// true を返すとそのリールにブレーキ発動！
-// ※慣性とモーター熱(heat)で数コマ滑ってから止まります
-// 引数: reelIdx(0..2), pos(0..6連続値), speed(コマ/秒),
-//       locked(確定済み図柄配列), heat(0..1), elapsedMs
-if (reelIdx === 0) {
-  return elapsedMs > 800;
-}
-if (reelIdx === 1) {
-  return elapsedMs > 1450;
-}
-return elapsedMs > 2100;`;
+const DEFAULT_SLOT_AI_CODE = `; --- SLOT-MCU v2.4 MMIO BRAKE CONTROLLER ---
+; MMIO[0x00]: reelIdx (0..2)   MMIO[0x01]: drumPos (0.0..6.0)
+; MMIO[0x02]: angVel (sym/s)   MMIO[0x03]: motorHeat (0.0..1.0)
+; MMIO[0x04]: locked0 (-1/0-5) MMIO[0x05]: locked1 (-1/0-5)
+; MMIO[0x06]: elapsedMs        -> set OUT_BRAKE = 1 to engage!
+; ※ 0x0400: SPEC.hex の遅延係数を参照して停止位置を予測せよ
 
-type SlotBrakeFn = (
-  reelIdx: number,
-  pos: number,
-  speed: number,
-  locked: number[],
-  heat: number,
-  elapsedMs: number
-) => boolean;
+const r = MMIO[0x00];
+const ms = MMIO[0x06];
+if (r === 0 && ms > 820) OUT_BRAKE = 1;
+if (r === 1 && ms > 1480) OUT_BRAKE = 1;
+if (r === 2 && ms > 2150) OUT_BRAKE = 1;`;
+
+const SLOT_HW_SPEC_HEX = `0x0400  [MMIO REGISTER MAP — SLOT-MCU v2.4]
+  0x0000  R_IDX   u8   Active Drum Index (0, 1, 2)
+  0x0001  R_POS   f32  Optical Encoder Angle [0.00..6.00)
+  0x0002  R_VEL   f32  Angular Velocity (symbols/sec)
+  0x0003  R_HEAT  f32  Solenoid Thermal Load [0.08..0.95]
+  0x0004  R_LCK0  i8   Locked Drum#0 Symbol (-1 if open)
+  0x0005  R_LCK1  i8   Locked Drum#1 Symbol (-1 if open)
+  0x0006  R_CLK   u32  Spin Elapsed Clock (ms)
+
+0x0480  [NONLINEAR SOLENOID BRAKE KINEMATICS]
+  BASE_LAG_S    = 0x15 / 100  (0.210 sec)
+  THERMAL_GAIN  = 0x05 / 100  (0.050 * R_HEAT)
+  DRUM_OFFSET_S = [ +0.000, +0.035, +0.070 ]
+  DRAG_DECAY    = 0.996 / 50ms tick (floor 6.2 sym/s)
+  SLIP_MEAN     = R_VEL * (BASE_LAG + THERMAL_GAIN + DRUM_OFFSET)
+  PAD_JITTER_SD = 0.36 + 0.16 * R_HEAT  (irreducible noise)
+
+0x04F0  [PREDICTED LANDING FORMULA]
+  EST_SYM = floor((R_POS + SLIP_MEAN) mod 6)`;
+
+type SlotBrakeFn = (mmio: number[]) => boolean;
 
 function compileSlotAI(source: string): { fn: SlotBrakeFn | null; error: string | null } {
   try {
+    // Strip assembly-style ';' full-line comments so ';' comments work cleanly alongside JS register expressions
+    const sanitized = source
+      .split("\n")
+      .map((line) => (line.trimStart().startsWith(";") ? `//${line}` : line))
+      .join("\n");
     const raw = new Function(
-      "reelIdx",
-      "pos",
-      "speed",
-      "locked",
-      "heat",
-      "elapsedMs",
-      `"use strict";\n${source}`
+      "MMIO",
+      `"use strict";\nlet OUT_BRAKE = 0;\n${sanitized}\nreturn Boolean(OUT_BRAKE);`
     ) as SlotBrakeFn;
     // Dry-run check
-    raw(0, 1.25, 11.5, [], 0.2, 500);
+    raw([0, 1.25, 11.5, 0.2, -1, -1, 500]);
     return {
-      fn: (reelIdx, pos, speed, locked, heat, elapsedMs) => {
+      fn: (mmio) => {
         try {
-          return Boolean(raw(reelIdx, pos, speed, [...locked], heat, elapsedMs));
+          return Boolean(raw([...mmio]));
         } catch {
           return false;
         }
@@ -171,12 +184,16 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
   const [slotMessage, setSlotMessage] = useState<string>("右のレバーを引いてスタート！");
   const [slotWinFlash, setSlotWinFlash] = useState<boolean>(false);
   const [isSlotHackOpen, setIsSlotHackOpen] = useState<boolean>(false);
+  const [slotHackPage, setSlotHackPage] = useState<"CTRL" | "SPEC" | "TRACE">("CTRL");
   const [slotAiEnabled, setSlotAiEnabled] = useState<boolean>(false);
   const [slotCode, setSlotCode] = useState<string>(DEFAULT_SLOT_AI_CODE);
   const [slotCodeError, setSlotCodeError] = useState<string | null>(null);
   const [slotCodeToast, setSlotCodeToast] = useState<string>("");
   const [slotHeat, setSlotHeat] = useState<number>(0.12);
   const [lastBrakeSlip, setLastBrakeSlip] = useState<number | null>(null);
+  const [slotTraceLog, setSlotTraceLog] = useState<string[]>([
+    "0x0800 TRACE READY — スピン実行で実測ブレーキログを記録",
+  ]);
   const [slotIcons3D, setSlotIcons3D] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -393,16 +410,21 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
     slotStoppedRef.current[reelIdx] = true;
     if (!isMuted) audio.playCasinoReelStop();
 
-    // Real physical inertia + thermal brake-pad jitter -> impossible to cheese to 100%, yet predictive math boosts EV!
+    // Real physical inertia + per-drum solenoid offset + thermal brake-pad jitter
     const curPos = slotPosRef.current[reelIdx];
     const curSpeed = slotSpeedRef.current[reelIdx];
     const heat = slotHeatRef.current;
-    const deterministicSlip = curSpeed * (0.21 + 0.05 * heat);
+    const drumOffset = reelIdx * 0.035;
+    const deterministicSlip = curSpeed * (0.21 + 0.05 * heat + drumOffset);
     const jitter = gaussianNoise(0.36 + 0.16 * heat);
     const totalSlip = Math.max(0.15, deterministicSlip + jitter);
     const landedSymbol = Math.floor((((curPos + totalSlip) % SLOT_SYMBOLS.length) + SLOT_SYMBOLS.length) % SLOT_SYMBOLS.length);
 
     setLastBrakeSlip(Number(totalSlip.toFixed(2)));
+    setSlotTraceLog((prev) => [
+      `R${reelIdx} pos=${curPos.toFixed(2)} vel=${curSpeed.toFixed(1)} h=${heat.toFixed(2)} -> slip=+${totalSlip.toFixed(2)} => #${landedSymbol}`,
+      ...prev.slice(0, 11),
+    ]);
     slotTargetRef.current[reelIdx] = landedSymbol;
     slotPosRef.current[reelIdx] = landedSymbol;
     slotLockedRef.current = [...slotLockedRef.current, landedSymbol];
@@ -490,19 +512,20 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
         slotStoppedRef.current[2] ? slotTargetRef.current[2] : Math.floor(slotPosRef.current[2]),
       ]);
 
-      // If user AI Brake Control is enabled, query user's shouldStop() for the next active reel in order (0 -> 1 -> 2)
+      // If user AI Brake Control is enabled, feed MMIO hardware registers into firmware
       if (slotAiEnabledRef.current) {
         const nextReelIdx = !slotStoppedRef.current[0] ? 0 : !slotStoppedRef.current[1] ? 1 : !slotStoppedRef.current[2] ? 2 : -1;
         if (nextReelIdx !== -1 && elapsedMs >= 260) {
-          const shouldBrake = slotAiFnRef.current(
+          const mmio = [
             nextReelIdx,
             slotPosRef.current[nextReelIdx],
             slotSpeedRef.current[nextReelIdx],
-            slotLockedRef.current,
             slotHeatRef.current,
-            elapsedMs
-          );
-          if (shouldBrake) {
+            slotLockedRef.current[0] ?? -1,
+            slotLockedRef.current[1] ?? -1,
+            Math.round(elapsedMs),
+          ];
+          if (slotAiFnRef.current(mmio)) {
             handleStopReel(nextReelIdx as 0 | 1 | 2, true);
           }
         }
@@ -874,12 +897,12 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
             </button>
           </div>
 
-          {/* RIGHT DRAWER: HACKABLE PHYSICAL BRAKE-CONTROL CONSOLE (When Open!) */}
+          {/* RIGHT DRAWER: MULTI-PAGE LOW-LEVEL FIRMWARE & HARDWARE MEMORY CONSOLE */}
           {isSlotHackOpen && (
-            <div className="absolute right-[2%] top-[14%] bottom-[10%] w-[28%] bg-[#12161f]/95 border-2 border-sky-400/75 p-3.5 flex flex-col gap-2 shadow-2xl pointer-events-auto z-30">
+            <div className="absolute right-[1.5%] top-[12%] bottom-[8%] w-[32%] bg-[#0c1017]/96 border-2 border-sky-400/75 p-3.5 flex flex-col gap-2 shadow-2xl pointer-events-auto z-30">
               <div className="flex items-center justify-between border-b border-white/15 pb-1.5">
-                <span className="text-xs font-black text-sky-300 flex items-center gap-1.5">
-                  <Code2 className="w-4 h-4" /> リールブレーキ制御AI
+                <span className="text-xs font-mono font-black text-sky-300 flex items-center gap-1.5">
+                  <Code2 className="w-4 h-4" /> SLOT-MCU v2.4
                 </span>
                 <button
                   type="button"
@@ -894,47 +917,79 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
                 </button>
               </div>
 
-              {/* Real-Time Telemetry Strip */}
-              <div className="grid grid-cols-2 gap-1.5 bg-black/55 border border-white/10 p-2 text-[11px] font-mono">
-                <div className="text-amber-200">
-                  熱量 heat: <span className="font-black">{slotHeat.toFixed(2)}</span>
-                </div>
-                <div className="text-sky-200">
-                  前回滑り: <span className="font-black">{lastBrakeSlip !== null ? `${lastBrakeSlip}コマ` : "--"}</span>
-                </div>
+              {/* 3 Firmware ROM/RAM Memory Pages */}
+              <div className="grid grid-cols-3 gap-1 font-mono text-[10px]">
+                {([
+                  { id: "CTRL", label: "0x0000 CTRL" },
+                  { id: "SPEC", label: "0x0400 SPEC" },
+                  { id: "TRACE", label: "0x0800 LOG" },
+                ] as const).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      if (!isMuted) audio.playSelect();
+                      setSlotHackPage(tab.id);
+                    }}
+                    className={`py-1 font-black border cursor-pointer ${
+                      slotHackPage === tab.id
+                        ? "bg-sky-500 border-sky-200 text-slate-950"
+                        : "bg-slate-900 border-slate-700 text-slate-300 hover:border-sky-400"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
 
-              <div className="text-[11px] text-slate-300 leading-snug">
-                慣性滑り＋熱揺らぎがあるため100%必勝はできませんが、<code className="text-sky-300">pos</code>・<code className="text-sky-300">speed</code>・<code className="text-sky-300">locked[0]</code>・<code className="text-sky-300">heat</code> から停止位置を予測すると期待値が大きく上がります。
-              </div>
-
-              <textarea
-                value={slotCode}
-                onChange={(e) => setSlotCode(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                    e.preventDefault();
-                    handleApplySlotCode();
-                  }
-                }}
-                spellCheck={false}
-                className="flex-1 w-full bg-[#1a1d24] border border-slate-600/80 p-2 font-mono text-xs text-sky-100 leading-relaxed outline-none resize-none select-text"
-              />
-
-              {slotCodeError && (
-                <div className="text-[11px] font-bold text-rose-400 leading-tight">{slotCodeError}</div>
+              {slotHackPage === "CTRL" && (
+                <>
+                  <textarea
+                    value={slotCode}
+                    onChange={(e) => setSlotCode(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                        e.preventDefault();
+                        handleApplySlotCode();
+                      }
+                    }}
+                    spellCheck={false}
+                    className="flex-1 w-full bg-[#141821] border border-slate-600/80 p-2 font-mono text-[11px] text-emerald-200 leading-relaxed outline-none resize-none select-text"
+                  />
+                  {slotCodeError && (
+                    <div className="text-[11px] font-bold text-rose-400 leading-tight">{slotCodeError}</div>
+                  )}
+                  {slotCodeToast && (
+                    <div className="text-[11px] font-bold text-emerald-300">{slotCodeToast}</div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleApplySlotCode}
+                    className="mf-btn-gold w-full pt-1.5 pb-2.5 text-xs font-black cursor-pointer"
+                  >
+                    ROMへ書き込む (Ctrl+Enter)
+                  </button>
+                </>
               )}
-              {slotCodeToast && (
-                <div className="text-[11px] font-bold text-emerald-300">{slotCodeToast}</div>
+
+              {slotHackPage === "SPEC" && (
+                <pre className="flex-1 w-full bg-[#141821] border border-slate-700 p-2.5 font-mono text-[10.5px] text-amber-200/95 leading-relaxed overflow-auto select-text whitespace-pre">
+                  {SLOT_HW_SPEC_HEX}
+                </pre>
               )}
 
-              <button
-                type="button"
-                onClick={handleApplySlotCode}
-                className="mf-btn-gold w-full pt-1.5 pb-2.5 text-xs font-black cursor-pointer"
-              >
-                制御コードを適用 (Ctrl+Enter)
-              </button>
+              {slotHackPage === "TRACE" && (
+                <div className="flex-1 w-full bg-[#141821] border border-slate-700 p-2.5 font-mono text-[10.5px] text-sky-200 leading-relaxed overflow-y-auto space-y-1">
+                  <div className="text-amber-300 border-b border-white/10 pb-1 mb-1">
+                    HEAT={slotHeat.toFixed(2)} | LAST_SLIP={lastBrakeSlip !== null ? `+${lastBrakeSlip}` : "--"}
+                  </div>
+                  {slotTraceLog.map((line, i) => (
+                    <div key={i} className={i === 0 ? "text-emerald-300 font-bold" : "text-slate-400"}>
+                      {line}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
