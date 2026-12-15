@@ -54,6 +54,19 @@ const RAW_CASINO_REPOS: Array<{
   { fullName: "gleam-lang/gleam", language: "Rust", stars: 19200, summary: "型安全で親切なBEAM/JS向け関数型プログラミング言語" },
   { fullName: "biomejs/biome", language: "Rust", stars: 18400, summary: "PrettierとESLintを統合したRust製超高速フォーマッタ" },
   { fullName: "blender/blender", language: "C++", stars: 14800, summary: "映画・ゲーム制作で使われる本格3Dモデリング＆レンダリングソフト" },
+  // Hardcore Systems, Assembly, Compiler & Hardware OSS Repositories
+  { fullName: "torvalds/linux", language: "C", stars: 191000, summary: "Linuxカーネル本体のソースツリー（OS・ドライバ・スケジューラ）" },
+  { fullName: "NationalSecurityAgency/ghidra", language: "Java", stars: 55400, summary: "NSA開発のリバースエンジニアリング・逆アセンブラ統合基盤" },
+  { fullName: "SerenityOS/serenity", language: "C++", stars: 30600, summary: "カーネルからGUI・ブラウザまでスクラッチ開発されたUNIX系OS" },
+  { fullName: "llvm/llvm-project", language: "C++", stars: 31800, summary: "Clang・LLD・最適化コンパイラ基盤を提供するLLVMプロジェクト" },
+  { fullName: "radareorg/radare2", language: "C", stars: 21400, summary: "バイナリ解析・逆アセンブル・デバッグ用フレームワーク" },
+  { fullName: "qemu/qemu", language: "C", stars: 10900, summary: "x86/ARM/RISC-Vなど多アーキテクチャ対応CPUエミュレータ" },
+  { fullName: "mit-pdos/xv6-riscv", language: "C", stars: 8200, summary: "MITのOS講義で使われるRISC-V向け教育用UNIXカーネル" },
+  { fullName: "sqlite/sqlite", language: "C", stars: 7600, summary: "世界中で最も多く組み込まれている超堅牢なC言語製RDB" },
+  { fullName: "YosysHQ/yosys", language: "C++", stars: 3700, summary: "Verilog HDLから論理ゲート回路を合成するオープンソースEDA" },
+  { fullName: "verilator/verilator", language: "C++", stars: 3100, summary: "Verilogハードウェア記述を高速C++モデルへ変換するシミュレータ" },
+  { fullName: "coreboot/coreboot", language: "C", stars: 2800, summary: "マザーボードの独自BIOSを置き換えるオープンソース・ファームウェア" },
+  { fullName: "riscv-software-src/riscv-isa-sim", language: "C++", stars: 2950, summary: "RISC-V命令セットの公式リファレンスCPUシミュレータ（Spike）" },
 ];
 
 export const CASINO_REPOS: CasinoRepoEntry[] = RAW_CASINO_REPOS.map((r) => {
@@ -85,12 +98,12 @@ export function pickNextCasinoRepo(
     ? candidates
     : CASINO_REPOS.filter((r) => r.fullName !== current.fullName && r.stars !== current.stars);
 
-  // Prefer interesting matchups (within 0.25x .. 4x star ratio when possible) so it feels genuinely suspenseful!
+  // Tighter high-difficulty star-ratio matchmaking (0.55x .. 1.85x) so every round is a genuine challenge!
   const closePool = pool.filter((r) => {
     const ratio = r.stars / Math.max(1, current.stars);
-    return ratio >= 0.28 && ratio <= 3.6;
+    return ratio >= 0.55 && ratio <= 1.85;
   });
-  const finalPool = closePool.length >= 2 && Math.random() < 0.72 ? closePool : pool;
+  const finalPool = closePool.length >= 2 && Math.random() < 0.85 ? closePool : pool;
   return finalPool[Math.floor(Math.random() * finalPool.length)];
 }
 

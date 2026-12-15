@@ -3,7 +3,6 @@ import confetti from "canvas-confetti";
 import {
   ArrowDown,
   ArrowUp,
-  CheckCircle2,
   Code2,
   Coins,
   Crown,
@@ -14,7 +13,6 @@ import {
   Star,
   Swords,
   Trophy,
-  XCircle,
 } from "lucide-react";
 import {
   getMultiplierForStreak,
@@ -22,7 +20,7 @@ import {
   pickNextCasinoRepo,
   type CasinoRepoEntry,
 } from "../utils/casinoRepos";
-import { pickQuizSet, type CodeQuizQuestion } from "../utils/codeQuizData";
+import { CsLabGames } from "./CsLabGames";
 import { renderMonsterModelThumbnail } from "./MonsterRenderer";
 import { renderSlotSymbolIcons3D } from "../utils/equipment3d";
 import { audio } from "../utils/audio";
@@ -38,11 +36,9 @@ interface CasinoHighLowProps {
 
 type CasinoGame = "HALL" | "HIGHLOW" | "SLOT" | "QUIZ";
 type HighLowPhase = "BET" | "PLAYING" | "REVEALING" | "WIN_CHOICE" | "BUST";
-type QuizPhase = "BET" | "QUESTION" | "FEEDBACK" | "SUMMARY";
 
 const HIGHLOW_BETS = [0, 50, 100, 300, 500];
 const SLOT_BETS = [20, 50, 100, 300];
-const QUIZ_BETS = [0, 50, 100, 200];
 const BEST_STREAK_KEY = "repofarm_casino_best_streak_v1";
 
 interface SlotSymbol {
@@ -208,15 +204,6 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
   useEffect(() => {
     slotHeatRef.current = slotHeat;
   }, [slotHeat]);
-
-  // ================= 3. CODE LANGUAGE QUIZ STATE =================
-  const [quizPhase, setQuizPhase] = useState<QuizPhase>("BET");
-  const [quizBet, setQuizBet] = useState<number>(() => (gold >= 50 ? 50 : 0));
-  const [quizQuestions, setQuizQuestions] = useState<CodeQuizQuestion[]>([]);
-  const [quizIndex, setQuizIndex] = useState<number>(0);
-  const [quizScore, setQuizScore] = useState<number>(0);
-  const [quizSelected, setQuizSelected] = useState<string | null>(null);
-  const [quizPayout, setQuizPayout] = useState<number>(0);
 
   // Init High & Low pair
   useEffect(() => {
@@ -529,61 +516,6 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
     slotTimersRef.current = [t1, t2, t3];
   };
 
-  // ================= CODE LANGUAGE QUIZ HANDLERS =================
-  const handleStartQuiz = (overrideBet?: number) => {
-    const stake = overrideBet !== undefined ? overrideBet : quizBet;
-    if (stake > gold) {
-      if (!isMuted) audio.playError();
-      return;
-    }
-    if (!isMuted) audio.playConfirm();
-    if (stake > 0) onGoldChange(-stake);
-    setQuizBet(stake);
-    setQuizQuestions(pickQuizSet(5));
-    setQuizIndex(0);
-    setQuizScore(0);
-    setQuizSelected(null);
-    setQuizPayout(0);
-    setQuizPhase("QUESTION");
-  };
-
-  const handleAnswerQuiz = (choice: string) => {
-    if (quizPhase !== "QUESTION") return;
-    const q = quizQuestions[quizIndex];
-    if (!q) return;
-    setQuizSelected(choice);
-    const correct = choice === q.language;
-    if (correct) {
-      setQuizScore((s) => s + 1);
-      if (!isMuted) audio.playCasinoCoins();
-    } else {
-      if (!isMuted) audio.playCasinoLose();
-    }
-    setQuizPhase("FEEDBACK");
-  };
-
-  const handleNextQuiz = () => {
-    if (quizIndex + 1 < quizQuestions.length) {
-      if (!isMuted) audio.playSelect();
-      setQuizIndex((i) => i + 1);
-      setQuizSelected(null);
-      setQuizPhase("QUESTION");
-    } else {
-      // Final payout calculation
-      const mult = quizScore === 5 ? 3.0 : quizScore === 4 ? 1.8 : quizScore === 3 ? 1.2 : 0;
-      const win = quizBet > 0 ? Math.round(quizBet * mult) : quizScore * 20;
-      setQuizPayout(win);
-      if (win > 0) {
-        if (!isMuted) audio.playFanfare();
-        if (quizScore >= 4) {
-          confetti({ particleCount: 75, spread: 75, origin: { y: 0.58 }, colors: ["#38bdf8", "#fde047", "#34d399"] });
-        }
-        onGoldChange(win, `ギルドカジノ「このコード何語？」で${quizScore}/5問正解！ +${win.toLocaleString()}G 獲得！`);
-      }
-      setQuizPhase("SUMMARY");
-    }
-  };
-
   const renderRepoCard = (
     repo: CasinoRepoEntry,
     side: "LEFT" | "RIGHT",
@@ -718,15 +650,14 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
               },
             },
             {
-              id: "casino-langquiz",
-              label: "このコード何語？",
+              id: "casino-cslab",
+              label: "論理回路・ビット演算",
               x: 84,
               y: 45,
               pin: "/ui/lp-spot-pin-green.png",
               btnClass: "mf-btn-green",
               onClick: () => {
                 if (!isMuted) audio.playConfirm();
-                setQuizPhase("BET");
                 setActiveGame("QUIZ");
               },
             },
@@ -1241,160 +1172,12 @@ export const CasinoHighLow: React.FC<CasinoHighLowProps> = ({
         </div>
       )}
 
-      {/* ==================== 3. WHAT LANGUAGE IS THIS? QUIZ ==================== */}
+      {/* ==================== 3. CS LAB: LOGIC GATE MAZE & 8-BIT REGISTER PUZZLE ==================== */}
       {activeGame === "QUIZ" && (
-        <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-8 pb-6 gap-4 max-w-[920px] w-full mx-auto">
-          <div className="text-center">
-            <h2 className="text-2xl md:text-3xl font-black text-amber-100 ps2-text-outline tracking-wider flex items-center justify-center gap-2">
-              <Code2 className="w-7 h-7 text-sky-300" />
-              <span>このコード何語？（全5問）</span>
-            </h2>
-            <p className="text-xs md:text-sm font-bold text-amber-100/85 ps2-text-outline mt-0.5">
-              3問正解で ×1.2倍、4問で ×1.8倍、全問正解で ×3.0倍！
-            </p>
-          </div>
-
-          {quizPhase === "BET" && (
-            <div className="w-full max-w-[640px] bg-black/78 border-2 border-sky-400/60 p-6 flex flex-col items-center gap-4 shadow-[0_18px_38px_rgba(0,0,0,0.85)]">
-              <div className="text-sm font-black text-white">賭け金を選んでチャレンジ！</div>
-              <div className="flex items-center justify-center gap-2.5 flex-wrap">
-                {QUIZ_BETS.map((amt) => {
-                  const disabled = amt > gold;
-                  const active = quizBet === amt;
-                  return (
-                    <button
-                      key={amt}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => {
-                        if (!isMuted) audio.playSelect();
-                        setQuizBet(amt);
-                      }}
-                      className={`px-4 py-2 text-sm font-black border-2 transition-all ${
-                        disabled
-                          ? "bg-slate-900/60 border-slate-700 text-slate-500 cursor-not-allowed"
-                          : active
-                          ? "bg-amber-400 border-amber-100 text-slate-950 cursor-pointer"
-                          : "bg-slate-900/85 border-sky-400/45 text-sky-100 hover:border-sky-300 cursor-pointer"
-                      }`}
-                    >
-                      {amt === 0 ? "無料練習 (0G)" : `${amt} G`}
-                    </button>
-                  );
-                })}
-              </div>
-              <button
-                type="button"
-                onClick={() => handleStartQuiz(quizBet)}
-                className="mf-btn-gold px-10 pt-2.5 pb-3.5 text-base font-black tracking-wider cursor-pointer"
-              >
-                クイズ開始（{quizBet === 0 ? "無料" : `${quizBet}G ベット`}）
-              </button>
-            </div>
-          )}
-
-          {(quizPhase === "QUESTION" || quizPhase === "FEEDBACK") && quizQuestions[quizIndex] && (() => {
-            const q = quizQuestions[quizIndex];
-            const isCorrect = quizSelected === q.language;
-            return (
-              <div className="w-full max-w-[780px] bg-[#0f1722]/94 border-2 border-sky-400/65 p-6 flex flex-col gap-4 shadow-[0_18px_38px_rgba(0,0,0,0.85)]">
-                <div className="flex items-center justify-between text-xs font-black">
-                  <span className="text-sky-300">第 {quizIndex + 1} 問 / 全 {quizQuestions.length} 問</span>
-                  <span className="text-amber-300">現在の正解数：{quizScore}問</span>
-                </div>
-
-                {/* Code Snippet Box */}
-                <pre className="bg-[#1e1e1e] border border-slate-600/70 p-4 text-sm md:text-base font-mono text-sky-100 overflow-x-auto leading-relaxed">
-                  <code>{q.snippet}</code>
-                </pre>
-
-                {/* 4 Language Choices */}
-                <div className="grid grid-cols-2 gap-3">
-                  {q.choices.map((choice) => {
-                    const isPicked = quizSelected === choice;
-                    const isAnswer = choice === q.language;
-                    let btnStyle = "bg-slate-900/90 border-sky-400/45 text-white hover:border-amber-300 hover:bg-slate-800";
-                    if (quizPhase === "FEEDBACK") {
-                      if (isAnswer) {
-                        btnStyle = "bg-emerald-700/90 border-emerald-300 text-white";
-                      } else if (isPicked) {
-                        btnStyle = "bg-rose-800/90 border-rose-300 text-white";
-                      } else {
-                        btnStyle = "bg-slate-900/50 border-slate-700 text-slate-400";
-                      }
-                    }
-                    return (
-                      <button
-                        key={choice}
-                        type="button"
-                        disabled={quizPhase === "FEEDBACK"}
-                        onClick={() => handleAnswerQuiz(choice)}
-                        className={`py-3 px-4 border-2 text-base font-black transition-all flex items-center justify-center gap-2 ${btnStyle} ${
-                          quizPhase === "QUESTION" ? "cursor-pointer" : "cursor-default"
-                        }`}
-                      >
-                        {quizPhase === "FEEDBACK" && isAnswer && <CheckCircle2 className="w-5 h-5 text-emerald-200" />}
-                        {quizPhase === "FEEDBACK" && isPicked && !isAnswer && <XCircle className="w-5 h-5 text-rose-200" />}
-                        <span>{choice}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {quizPhase === "FEEDBACK" && (
-                  <div className="flex items-center justify-between gap-4 pt-2 border-t border-white/15">
-                    <div className="text-xs md:text-sm font-bold text-amber-100">
-                      <span className={isCorrect ? "text-emerald-300 font-black mr-2" : "text-rose-300 font-black mr-2"}>
-                        {isCorrect ? "正解！" : `不正解… 正解は ${q.language}`}
-                      </span>
-                      {q.hint}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleNextQuiz}
-                      className="mf-btn-gold px-6 pt-2 pb-3 text-sm font-black shrink-0 cursor-pointer"
-                    >
-                      {quizIndex + 1 < quizQuestions.length ? "次の問題へ" : "結果を見る"}
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
-          {quizPhase === "SUMMARY" && (
-            <div className="w-full max-w-[640px] bg-black/82 border-2 border-amber-400/70 p-6 flex flex-col items-center gap-4 text-center shadow-[0_18px_38px_rgba(0,0,0,0.85)]">
-              <div className="text-3xl font-black text-amber-300 ps2-text-outline">
-                {quizScore} / {quizQuestions.length} 問正解！
-              </div>
-              <div className="text-base font-black text-white">
-                {quizPayout > 0
-                  ? `報酬 +${quizPayout.toLocaleString()}G を獲得しました！`
-                  : "惜しい！3問以上正解で配当ゲット！"}
-              </div>
-              <div className="flex items-center gap-4 mt-1">
-                <button
-                  type="button"
-                  onClick={() => handleStartQuiz(quizBet <= gold ? quizBet : 0)}
-                  className="mf-btn-gold px-7 pt-2.5 pb-3.5 text-sm md:text-base font-black flex items-center gap-2 cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>もう一度挑戦</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!isMuted) audio.playSelect();
-                    setQuizPhase("BET");
-                  }}
-                  className="mf-btn-blue px-6 pt-2.5 pb-3.5 text-sm font-black cursor-pointer"
-                >
-                  賭け金を変える
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        <CsLabGames
+          isMuted={isMuted}
+          onGoldReward={(amount, logMessage) => onGoldChange(amount, logMessage)}
+        />
       )}
     </div>
   );

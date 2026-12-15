@@ -175,7 +175,93 @@ function buildCuratedExploreMap(rival: RivalEntry): RepoExploreMap {
     };
   }
 
-  if (lowerLang === "rust" || lowerLang === "c" || lowerLang === "c++") {
+  if (lowerLang === "c" || lowerLang === "c++" || lowerLang === "assembly" || lowerLang === "verilog") {
+    const files: RepoFileNode[] = [
+      makeFile(
+        "README.md",
+        "Markdown",
+        `# ${name}\n\n${rival.tagline}\n\n## Architecture\n- \`boot/entry.S\` — RISC-V 64-bit cold boot & stack setup\n- \`rtl/alu_core.v\` — 32-bit hardware ALU Verilog module\n- \`kernel/mm/page_alloc.c\` — physical frame allocator\n- \`kernel/sched/task.c\` — cooperative round-robin scheduler\n- \`Makefile\` — cross-compiler toolchain & linker flags`
+      ),
+      makeFile(
+        "Makefile",
+        "Makefile",
+        `ARCH ?= riscv64\nCC := $(ARCH)-unknown-elf-gcc\nLD := $(ARCH)-unknown-elf-ld\nCFLAGS := -O2 -Wall -ffreestanding -nostdlib -mcmodel=medany\nLDFLAGS := -T linker.ld -z max-page-size=4096\n\nTARGET := build/${name}.elf\nOBJS := boot/entry.o kernel/mm/page_alloc.o kernel/sched/task.o\n\nall: $(TARGET)\n\t$(LD) $(LDFLAGS) -o $@ $(OBJS)`
+      ),
+      makeFile(
+        "boot/entry.S",
+        "Assembly",
+        `.section .text.boot\n.global _start\n\n_start:\n    # Disable machine interrupts during early boot\n    csrw mie, zero\n    csrw mip, zero\n\n    # Setup 16KB per-hart kernel stack pointer\n    la sp, _boot_stack_top\n    csrr t0, mhartid\n    slli t1, t0, 14\n    sub sp, sp, t1\n\n    # Zero BSS segment before jumping to C kernel\n    la a0, _bss_start\n    la a1, _bss_end\n1:\n    bgeu a0, a1, 2f\n    sd zero, 0(a0)\n    addi a0, a0, 8\n    j 1b\n2:\n    call kernel_main\n    wfi\n    j 2b`
+      ),
+      makeFile(
+        "rtl/alu_core.v",
+        "Verilog",
+        `module alu_core #(\n    parameter WIDTH = 32\n) (\n    input  wire [WIDTH-1:0] a,\n    input  wire [WIDTH-1:0] b,\n    input  wire [2:0]       op,\n    output reg  [WIDTH-1:0] y,\n    output wire             zero\n);\n    always @(*) begin\n        case (op)\n            3'b000: y = a + b;\n            3'b001: y = a - b;\n            3'b010: y = a & b;\n            3'b011: y = a | b;\n            3'b100: y = a ^ b;\n            3'b101: y = a << b[4:0];\n            default: y = {WIDTH{1'b0}};\n        endcase\n    end\n    assign zero = (y == {WIDTH{1'b0}});\nendmodule`
+      ),
+      makeFile(
+        "kernel/mm/page_alloc.c",
+        "C",
+        `#include <stdint.h>\n#include <stddef.h>\n\n#define MAX_FRAMES 4096\nstatic uint8_t frame_bitmap[MAX_FRAMES];\n\n/* Linear O(N^2) contiguous frame scan — bottleneck under high fragmentation! */\nint alloc_contiguous_pages(size_t count) {\n    for (size_t i = 0; i + count <= MAX_FRAMES; i++) {\n        size_t ok = 1;\n        for (size_t j = 0; j < count; j++) {\n            if (frame_bitmap[i + j] != 0) {\n                ok = 0;\n                break;\n            }\n        }\n        if (ok) {\n            for (size_t j = 0; j < count; j++) frame_bitmap[i + j] = 1;\n            return (int)i;\n        }\n    }\n    return -1;\n}\n\nvoid free_pages(size_t start, size_t count) {\n    for (size_t i = 0; i < count && start + i < MAX_FRAMES; i++) {\n        frame_bitmap[start + i] = 0;\n    }\n}`
+      ),
+      makeFile(
+        "kernel/sched/task.c",
+        "C",
+        `#include <stdint.h>\n\ntypedef struct {\n    uint64_t pid;\n    uint64_t sp;\n    uint8_t  state;\n} task_t;\n\nstatic task_t tasks[32];\nstatic uint32_t current_idx = 0;\n\nvoid schedule_next(void) {\n    current_idx = (current_idx + 1) & 31;\n    if (tasks[current_idx].state == 1) {\n        /* context_switch(&tasks[prev], &tasks[current_idx]); */\n    }\n}`
+      ),
+    ];
+
+    return {
+      repoFullName: fullName,
+      repoOwner: owner,
+      repoName: name,
+      description: rival.tagline,
+      language: lang,
+      stars: rival.repoData.stargazers_count,
+      repoUrl: rival.repoUrl,
+      readmeText: files[0].lines.join("\n"),
+      files,
+      isLiveGitHub: false,
+      targets: [
+        {
+          id: "core",
+          category: "CORE",
+          badge: "コア中枢",
+          label: "アセンブリ起動エントリー (_start → kernel_main)",
+          missionHint: "BSS初期化のあと C カーネル本体 `kernel_main` を呼び出すアセンブリ行を探せ",
+          filePath: "boot/entry.S",
+          targetLine: 23,
+          explanation: "`boot/entry.S` でスタック初期化とBSSゼロクリアを終えた直後に `call kernel_main` でC世界へ遷移します。",
+          improvementTip: "OS・組み込みリポジトリでは `.S` の `_start` から `call` 先を追うのが最速の起点です。",
+          baseScore: 1050,
+        },
+        {
+          id: "optimize",
+          category: "OPTIMIZE",
+          badge: "改善スポット",
+          label: "O(N^2) 連続ページフレーム探索",
+          missionHint: "物理メモリ確保で二重ループ線形スキャンを行っている `alloc_contiguous_pages` を探せ",
+          filePath: "kernel/mm/page_alloc.c",
+          targetLine: 9,
+          explanation: "ビットマップを毎回先頭から二重ループ探索しており、バディアロケータやフリーリストで O(log N) 化できます。",
+          improvementTip: "低レイヤーではビットマップ線形探索やロック競合が最大の性能ボトルネックになります。",
+          baseScore: 1200,
+        },
+        {
+          id: "tech",
+          category: "TECH",
+          badge: "技術スタック",
+          label: "クロスコンパイラ＆リンカスクリプト定義",
+          missionHint: "ターゲットアーキテクチャと `-ffreestanding` ビルド設定が書かれたファイルを探せ",
+          filePath: "Makefile",
+          targetLine: 4,
+          explanation: "`Makefile` の `ARCH` と `CFLAGS` を見ることで、RISC-V ベアメタル環境向けビルド構成が一目で分かります。",
+          improvementTip: "C/ハードウェア系リポでは `Makefile` / `CMakeLists.txt` が技術スタックの地図になります。",
+          baseScore: 900,
+        },
+      ],
+    };
+  }
+
+  if (lowerLang === "rust") {
     const files: RepoFileNode[] = [
       makeFile(
         "README.md",
