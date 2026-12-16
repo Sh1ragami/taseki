@@ -1716,7 +1716,7 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
             {/* MAIN STAGE AREA (Colosseum Backdrop + 3D Monster Battle Space) */}
             <div className="flex-1 min-h-0 relative flex items-center justify-center border-2 border-[#b7894a]/85 bg-[#060b14] overflow-hidden shadow-[inset_0_0_40px_rgba(0,0,0,0.85)]">
               <div
-                className="absolute inset-0 bg-cover bg-center opacity-42 pointer-events-none"
+                className="absolute inset-0 z-0 bg-cover bg-center opacity-50 pointer-events-none"
                 style={{ backgroundImage: "url('/arena-livehack.jpg')" }}
               />
               {/* Cockpit HUD Reticle Corner Brackets */}
@@ -1741,11 +1741,6 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
                     cameraPreset={cameraPreset}
                     isPlayerHacked={Boolean(playerHackedAlert)}
                   />
-
-                  {/* Subtle Drag Hint */}
-                  <div className="absolute top-2.5 left-3 pointer-events-none px-2.5 py-0.5 bg-black/55 border border-white/15 text-[10px] font-bold text-slate-300">
-                    ドラッグで3D視点回転
-                  </div>
 
                   {/* COMPACT 2D TACTICAL MINIMAP OVERLAY (Click to expand to full 2D map!) */}
                   {showMinimap && (
@@ -1812,7 +1807,7 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
                   )}
                 </>
               ) : (
-                <div className="w-full h-full flex items-center justify-center p-3">
+                <div className="relative z-10 w-full h-full flex items-center justify-center p-3">
                   <div
                     className="relative w-full max-w-[600px] aspect-[9/7] bg-[#131d28] border border-slate-600/80 shadow-2xl grid"
                     style={{

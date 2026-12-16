@@ -660,7 +660,7 @@ export const LiveDuelStage3D: React.FC<LiveDuelStage3DProps> = React.memo(
         onPointerLeave={() => {
           draggingRef.current.active = false;
         }}
-        className="w-full h-full cursor-grab active:cursor-grabbing"
+        className="relative z-10 w-full h-full cursor-grab active:cursor-grabbing"
         title="ドラッグで3D視点を回転"
       />
     );
