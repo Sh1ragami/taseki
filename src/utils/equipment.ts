@@ -114,7 +114,7 @@ export const EQUIPMENT_CATALOG: EquipmentItem[] = [
     id: "face_visor",
     slot: "face",
     name: "OZサイバーバイザー",
-    description: "OZアリーナ仕様のシアン発光3Dタクティカルバイザー。",
+    description: "闘技場仕様のシアン発光3Dタクティカルバイザー。",
     price: 0,
     accentColor: "#22d3ee",
     rarity: "RARE",

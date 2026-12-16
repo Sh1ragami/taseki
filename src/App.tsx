@@ -4918,7 +4918,7 @@ export default function App() {
                 </div>
 
                 <div className="bg-black/45 border border-amber-200/25 p-4">
-                  <h3 className="text-amber-300 font-black border-b border-white/15 pb-1.5 mb-2 ps2-text-outline">4. OZアリーナ（60秒コード探索デュエル）</h3>
+                  <h3 className="text-amber-300 font-black border-b border-white/15 pb-1.5 mb-2 ps2-text-outline">4. 闘技場（コード探索バトル＆プログラム対戦）</h3>
                   <p>
                     公開OSSリポジトリへ潜入し、60秒以内に3つのターゲット箇所を見つけ出す実力勝負の探索対戦です。試合後はREADMEリーディングタイムで気になったOSSにStarを送って交流できます。
                   </p>

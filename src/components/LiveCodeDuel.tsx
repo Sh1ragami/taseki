@@ -5,24 +5,27 @@ import {
   Box,
   CheckCircle2,
   Code2,
+  Copy,
   Eye,
   HelpCircle,
   Map as MapIcon,
   Play,
   Radar,
-  RotateCcw,
   Shield,
   Skull,
+  Users,
+  Wifi,
   Zap,
 } from "lucide-react";
 import type { Monster } from "../utils/monster";
 import type { RivalEntry } from "../utils/battle";
 import { buildRivalMonster, RIVAL_ROSTER } from "../utils/battle";
 import { getBattleArtById, type BattleArtId } from "../utils/battleArts";
-import { MonsterRenderer, renderMonsterModelThumbnail } from "./MonsterRenderer";
+import { renderMonsterModelThumbnail } from "./MonsterRenderer";
 import { LiveDuelStage3D } from "./LiveDuelStage3D";
 import { getModelPathForLanguage } from "../utils/monster";
 import { audio } from "../utils/audio";
+import { ServerlessP2PDuel, type P2PPeerProfile } from "../utils/p2pDuel";
 
 export type BotDir = "UP" | "DOWN" | "LEFT" | "RIGHT";
 export type ItemType = "ENERGY" | "HEAL" | "OVERDRIVE";
@@ -70,13 +73,37 @@ interface LiveCodeDuelProps {
   onBackToLobby: () => void;
 }
 
-type DuelPhase = "MATCHING" | "VS_CUTIN" | "PREP" | "FIGHT" | "RESULT";
+type DuelPhase = "MODE_SELECT" | "P2P_LOBBY" | "MATCHING" | "VS_CUTIN" | "PREP" | "FIGHT" | "FINISHER" | "RESULT";
 
 const GRID_W = 9;
 const GRID_H = 7;
 const MAX_LINES = 8;
 const MAX_MEM = 14;
-const MATCH_MAX_TICKS = 240; // 120 seconds at 500ms/tick!
+const MATCH_MAX_TICKS = 360; // 180 seconds (3 minutes) at 500ms/tick
+const MAX_HP = 260;
+
+const RECENT_RIVALS_KEY = "repofarm_duel_recent_rivals_v1";
+
+function loadRecentRivalIds(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_RIVALS_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function pickFreshRival(excludeIds: string[]): RivalEntry {
+  const fresh = RIVAL_ROSTER.filter((r) => !excludeIds.includes(r.id));
+  const pool = fresh.length > 0 ? fresh : RIVAL_ROSTER;
+  const picked = pool[Math.floor(Math.random() * pool.length)];
+  try {
+    const next = [picked.id, ...excludeIds.filter((id) => id !== picked.id)].slice(0, 5);
+    localStorage.setItem(RECENT_RIVALS_KEY, JSON.stringify(next));
+  } catch {}
+  return picked;
+}
 
 const DIR_DELTA: Record<BotDir, [number, number]> = {
   UP: [0, -1],
@@ -328,13 +355,13 @@ function generateRandomArena(): {
   };
 }
 
-const DEFAULT_PLAYER_ASM = `; --- OZ-ASM (最大8行 / 上限14 MEM) ---
-IF LOS       FIRE        ; [3] 射線一致でレーザー
-IF DRONE<2   DODGE       ; [2] お邪魔ドローン回避
-IF HP<90     SEEK HEAL   ; [2] ピンチ時リペア回収
-IF EN<25     SEEK CORE   ; [2] EN不足でコア回収
-IF ENEMY_LOS SHIELD      ; [2] 敵の射線でシールド
-SEEK ENEMY               ; [2] 敵へ自動迂回追跡`;
+const DEFAULT_PLAYER_ASM = `; 最大8行 / 上限14 MEM
+IF LOS       FIRE        ; 射線一致で攻撃
+IF DRONE<2   DODGE       ; ドローン回避
+IF HP<120    SEEK HEAL   ; HP低下で回復回収
+IF EN<25     SEEK CORE   ; EN不足で補給
+IF ENEMY_LOS SHIELD      ; 敵の射線で防御
+SEEK ENEMY               ; 敵を追跡`;
 
 const RIVAL_BASE_ASM_LINES = [
   "IF LOS       FIRE",
@@ -360,14 +387,34 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
   onBackToLobby,
 }) => {
   const activeArt = useMemo(() => getBattleArtById(equippedBattleArt), [equippedBattleArt]);
-  const [rival] = useState<RivalEntry>(
-    () => RIVAL_ROSTER[Math.floor(Math.random() * Math.min(8, RIVAL_ROSTER.length))]
-  );
-  const rivalMonster = useMemo(() => buildRivalMonster(rival), [rival]);
+  const [recentRivalIds, setRecentRivalIds] = useState<string[]>(() => loadRecentRivalIds());
+  const [rival, setRival] = useState<RivalEntry>(() => pickFreshRival(loadRecentRivalIds()));
+  const [isP2PMode, setIsP2PMode] = useState<boolean>(false);
+  const [p2pRole, setP2pRole] = useState<"HOST" | "GUEST">("HOST");
+  const [p2pPeer, setP2pPeer] = useState<P2PPeerProfile | null>(null);
+  const [p2pOfferCode, setP2pOfferCode] = useState<string>("");
+  const [p2pRemoteCode, setP2pRemoteCode] = useState<string>("");
+  const [p2pAnswerCode, setP2pAnswerCode] = useState<string>("");
+  const [p2pStatus, setP2pStatus] = useState<string>("");
+  const [p2pTab, setP2pTab] = useState<"HOST" | "GUEST">("HOST");
+  const p2pRef = useRef<ServerlessP2PDuel | null>(null);
+
+  const rivalMonster = useMemo(() => {
+    if (isP2PMode && p2pPeer) {
+      return {
+        ...buildRivalMonster(rival),
+        name: p2pPeer.name,
+        language: p2pPeer.language,
+        modelPath: p2pPeer.modelPath,
+      };
+    }
+    return buildRivalMonster(rival);
+  }, [rival, isP2PMode, p2pPeer]);
   const [playerThumb, setPlayerThumb] = useState<string>("");
   const [rivalThumb, setRivalThumb] = useState<string>("");
 
-  const [phase, setPhase] = useState<DuelPhase>("MATCHING");
+  const [phase, setPhase] = useState<DuelPhase>("MODE_SELECT");
+  const [finisherStep, setFinisherStep] = useState<"CUTIN" | "STRIKE" | "KO">("CUTIN");
   const [matchSec, setMatchSec] = useState<number>(0);
   const [prepSec, setPrepSec] = useState<number>(30);
   const [showRuleModal, setShowRuleModal] = useState<boolean>(false);
@@ -399,15 +446,15 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
 
   const [tick, setTick] = useState<number>(0);
   const [playerBot, setPlayerBot] = useState<BotState>({
-    x: 0, y: 3, hp: 180, maxHp: 180, energy: 45, maxEnergy: 100, shield: false, overdrive: false, facing: "RIGHT", lastResult: "待機中",
+    x: 0, y: 3, hp: MAX_HP, maxHp: MAX_HP, energy: 45, maxEnergy: 100, shield: false, overdrive: false, facing: "RIGHT", lastResult: "待機中",
   });
   const [rivalBot, setRivalBot] = useState<BotState>({
-    x: GRID_W - 1, y: 3, hp: 180, maxHp: 180, energy: 45, maxEnergy: 100, shield: false, overdrive: false, facing: "LEFT", lastResult: "待機中",
+    x: GRID_W - 1, y: 3, hp: MAX_HP, maxHp: MAX_HP, energy: 45, maxEnergy: 100, shield: false, overdrive: false, facing: "LEFT", lastResult: "待機中",
   });
   const [items, setItems] = useState<FieldItem[]>(() => arenaInit.items);
   const [drones, setDrones] = useState<HazardDrone[]>(() => arenaInit.drones);
   const [lasers, setLasers] = useState<LaserFx[]>([]);
-  const [traceLogs, setTraceLogs] = useState<string[]>(["事前設計：OZ-ASM（上限14 MEM / 8行）を編集して競技開始しよう！"]);
+  const [traceLogs, setTraceLogs] = useState<string[]>(["準備時間に行動プログラムを整えて開始しよう"]);
   const [wonMatch, setWonMatch] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<"3D" | "2D">("3D");
   const [showMinimap, setShowMinimap] = useState<boolean>(true);
@@ -479,6 +526,157 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
     return () => window.clearTimeout(id);
   }, [phase, prepSec]);
 
+  // Cleanup P2P connection on unmount
+  useEffect(() => {
+    return () => {
+      p2pRef.current?.close();
+    };
+  }, []);
+
+  const triggerFinisher = (won: boolean) => {
+    setWonMatch(won);
+    setFinisherStep("CUTIN");
+    setPhase("FINISHER");
+    if (!isMuted) audio.playCutInFlash();
+    window.setTimeout(() => {
+      setFinisherStep("STRIKE");
+      if (!isMuted) {
+        if (won) audio.playSpecialAttack(activeArt.id);
+        else audio.playCounterHit();
+      }
+    }, 950);
+    window.setTimeout(() => {
+      setFinisherStep("KO");
+      if (!isMuted) {
+        if (won) audio.playFanfare();
+        else audio.playDefeat();
+      }
+      if (won) {
+        confetti({ particleCount: 95, spread: 80, origin: { y: 0.55 }, colors: ["#fde047", "#38bdf8", "#34d399"] });
+      }
+    }, 2050);
+    window.setTimeout(() => {
+      setPhase("RESULT");
+      onFinish({ won, rival, rewardGold: won ? 600 : 160, rewardRp: won ? 30 : -6 });
+    }, 3300);
+  };
+
+  const resetArenaState = (nextArena = generateRandomArena()) => {
+    setArenaInit(nextArena);
+    setPlayerBot({ x: 0, y: 3, hp: MAX_HP, maxHp: MAX_HP, energy: 45, maxEnergy: 100, shield: false, overdrive: false, facing: "RIGHT", lastResult: "待機中" });
+    setRivalBot({ x: GRID_W - 1, y: 3, hp: MAX_HP, maxHp: MAX_HP, energy: 45, maxEnergy: 100, shield: false, overdrive: false, facing: "LEFT", lastResult: "待機中" });
+    setItems(nextArena.items);
+    setDrones(nextArena.drones);
+    setRivalAsmLines([...RIVAL_BASE_ASM_LINES]);
+    setRivalCorruptedIdx(null);
+    pHackRef.current = 0;
+    rHackRef.current = 0;
+    setPlayerHackGauge(0);
+    setRivalHackGauge(0);
+    setPlayerHackedAlert("");
+    setHackAlertOverlay(null);
+    setLasers([]);
+    setPrepSec(30);
+    setMatchSec(0);
+    setTraceLogs(["準備時間に行動プログラムを整えて開始しよう"]);
+  };
+
+  const startNewCpuMatch = () => {
+    p2pRef.current?.close();
+    setIsP2PMode(false);
+    setP2pPeer(null);
+    const nextRival = pickFreshRival(recentRivalIds);
+    setRival(nextRival);
+    setRecentRivalIds((prev) => [nextRival.id, ...prev.filter((id) => id !== nextRival.id)].slice(0, 5));
+    resetArenaState(generateRandomArena());
+    setPhase("MATCHING");
+  };
+
+  const setupP2PHandlers = (p2p: ServerlessP2PDuel) => {
+    p2p.onOpen(() => {
+      setIsP2PMode(true);
+      setP2pRole(p2p.role);
+      setP2pStatus("接続完了！対戦を開始します…");
+      const myProfile: P2PPeerProfile = {
+        name: monster.name.split("/").pop() || monster.name,
+        language: monster.language,
+        modelPath: monster.modelPath || getModelPathForLanguage(monster.language),
+      };
+      p2p.send({ type: "HELLO", profile: myProfile });
+      if (p2p.role === "HOST") {
+        const freshArena = generateRandomArena();
+        resetArenaState(freshArena);
+        p2p.send({
+          type: "ARENA_INIT",
+          walls: Array.from(freshArena.walls),
+          hazards: Array.from(freshArena.hazards),
+          items: freshArena.items,
+          drones: freshArena.drones,
+        });
+      }
+      if (!isMuted) audio.playCutInFlash();
+      setPhase("VS_CUTIN");
+    });
+
+    p2p.onMessage((msg) => {
+      if (msg.type === "HELLO") {
+        setP2pPeer(msg.profile);
+      } else if (msg.type === "ARENA_INIT") {
+        resetArenaState({
+          walls: new Set(msg.walls),
+          hazards: new Set(msg.hazards),
+          items: msg.items,
+          drones: msg.drones,
+        });
+      } else if (msg.type === "START_MATCH") {
+        tickRef.current = 0;
+        setTick(0);
+        setPhase("FIGHT");
+      } else if (msg.type === "CODE_UPDATE") {
+        setRivalAsmLines(msg.lines);
+      } else if (msg.type === "HACK_INJECT") {
+        setCode((prevCode) => {
+          const lines = prevCode.split("\n");
+          const targetIdx = Math.min(Math.max(0, msg.lineIdx), Math.max(0, lines.length - 1));
+          lines[targetIdx] = `${msg.payload} ; [相手により改ざん！]`;
+          const nextSrc = lines.join("\n");
+          const reparsed = parseOzAsm(nextSrc);
+          if (!reparsed.error) setAppliedLines(reparsed.lines);
+          setPlayerHackedAlert(`警告！L${targetIdx + 1} が改ざんされました！修復して適用せよ！`);
+          const alertId = Date.now();
+          setHackAlertOverlay({ id: alertId, lineNo: targetIdx + 1, payload: msg.payload });
+          window.setTimeout(() => {
+            setHackAlertOverlay((cur) => (cur && cur.id === alertId ? null : cur));
+          }, 2400);
+          if (!isMuted) {
+            audio.playCounterHit();
+            window.setTimeout(() => audio.playError(), 160);
+          }
+          return nextSrc;
+        });
+      } else if (msg.type === "STATE_SYNC" && p2p.role === "GUEST") {
+        // Guest receives authoritative state from Host (swap host/guest perspective!)
+        setTick(msg.tick);
+        setPlayerBot(msg.guestBot);
+        setRivalBot(msg.hostBot);
+        setItems(msg.items);
+        setDrones(msg.drones);
+        setLasers(msg.lasers);
+        pHackRef.current = msg.guestHack;
+        rHackRef.current = msg.hostHack;
+        setPlayerHackGauge(msg.guestHack);
+        setRivalHackGauge(msg.hostHack);
+        if (msg.finished) {
+          triggerFinisher(!msg.finished.hostWon);
+        }
+      }
+    });
+
+    p2p.onClose(() => {
+      setP2pStatus("相手との接続が切れました");
+    });
+  };
+
   const handleApplyCode = () => {
     const res = parseOzAsm(code);
     if (res.error) {
@@ -489,8 +687,11 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
     setCodeError(null);
     setAppliedLines(res.lines);
     setPlayerHackedAlert("");
+    if (isP2PMode && p2pRef.current?.connected) {
+      p2pRef.current.send({ type: "CODE_UPDATE", lines: res.lines.map((l) => l.raw) });
+    }
     if (!isMuted) audio.playConfirm();
-    setHotReloadToast(`ROM更新完了（${res.totalCost}/${MAX_MEM} MEM）`);
+    setHotReloadToast(`プログラム適用完了（${res.totalCost}/${MAX_MEM} MEM）`);
     window.setTimeout(() => setHotReloadToast(""), 1500);
     return true;
   };
@@ -500,7 +701,10 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
     if (!isMuted) audio.playCutInFlash();
     tickRef.current = 0;
     setTick(0);
-    setTraceLogs(["競技開始（120秒）！HACKゲージ100%で敵コード1行を改ざんせよ！"]);
+    setTraceLogs(["対戦開始（180秒）！HACK 100%で相手のコードを1行改ざんできる"]);
+    if (isP2PMode && p2pRef.current?.connected) {
+      p2pRef.current.send({ type: "START_MATCH" });
+    }
     setPhase("FIGHT");
   };
 
@@ -512,6 +716,15 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
     setIsHackModalOpen(false);
 
     const targetIdx = selectedHackTargetLine;
+    if (isP2PMode && p2pRef.current?.connected) {
+      p2pRef.current.send({ type: "HACK_INJECT", lineIdx: targetIdx, payload: injectedCode });
+      setTraceLogs((prev) => [
+        `★ 相手プレイヤーの L${targetIdx + 1} を「${injectedCode}」に改ざん！`,
+        ...prev.slice(0, 12),
+      ]);
+      return;
+    }
+
     setRivalAsmLines((prev) => {
       const next = [...prev];
       next[targetIdx] = `${injectedCode} ; [HACKED!]`;
@@ -519,20 +732,21 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
     });
     setRivalCorruptedIdx(targetIdx);
     setTraceLogs((prev) => [
-      `★ ハッキング成功！敵コード L${targetIdx + 1} を「${injectedCode}」に改ざん（14秒間）！`,
-      ...prev.slice(0, 14),
+      `★ ハッキング成功！相手の L${targetIdx + 1} を「${injectedCode}」に改ざん！`,
+      ...prev.slice(0, 12),
     ]);
 
-    // Rival repairs its corrupted line after 14 seconds
+    // CPU rival repairs its corrupted line after 14 seconds
     window.setTimeout(() => {
       setRivalAsmLines([...RIVAL_BASE_ASM_LINES]);
       setRivalCorruptedIdx(null);
     }, 14000);
   };
 
-  // Real-Time 500ms OZ-ASM Execution Loop
+  // Real-Time 500ms Execution Loop (CPU mode, or HOST authoritative simulation in P2P mode)
   useEffect(() => {
     if (phase !== "FIGHT") return;
+    if (isP2PMode && p2pRole === "GUEST") return;
     const interval = window.setInterval(() => {
       const nextTick = tickRef.current + 1;
       tickRef.current = nextTick;
@@ -717,8 +931,8 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
       resolveFire(pInst, p, r, true);
       if (r.hp > 0) resolveFire(rInst, r, p, false);
 
-      // 4. Rival Enemy Hack Event! (When Rival HACK hits 100%, corrupts 1 line of Player's OZ-ASM -> Player must repair!)
-      if (rHackRef.current >= 100) {
+      // 4. CPU Enemy Hack Event! (In P2P mode, human opponent triggers HACK manually via P2P!)
+      if (!isP2PMode && rHackRef.current >= 100) {
         rHackRef.current = 0;
         const curSrcLines = code.split("\n");
         const activeIndices = curSrcLines
@@ -791,26 +1005,296 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
       if (pHitSound && !isMuted) audio.playSpecialAttack(activeArt.id);
       else if (rHitSound && !isMuted) audio.playCounterHit();
 
-      if (r.hp <= 0 || p.hp <= 0 || nextTick >= MATCH_MAX_TICKS) {
+      const isEnded = r.hp <= 0 || p.hp <= 0 || nextTick >= MATCH_MAX_TICKS;
+      const won = r.hp <= 0 || (p.hp >= r.hp && p.hp > 0);
+
+      if (isP2PMode && p2pRole === "HOST" && p2pRef.current?.connected) {
+        p2pRef.current.send({
+          type: "STATE_SYNC",
+          tick: nextTick,
+          hostBot: p,
+          guestBot: r,
+          items: curItems,
+          drones: curDrones,
+          lasers: tickLasers,
+          hostHack: pHackRef.current,
+          guestHack: rHackRef.current,
+          finished: isEnded ? { hostWon: won } : undefined,
+        });
+      }
+
+      if (isEnded) {
         window.clearInterval(interval);
-        const won = r.hp <= 0 || (p.hp >= r.hp && p.hp > 0);
-        setWonMatch(won);
-        setPhase("RESULT");
-        if (!isMuted) {
-          if (won) audio.playFanfare();
-          else audio.playDefeat();
-        }
-        if (won) confetti({ particleCount: 95, spread: 80, origin: { y: 0.55 }, colors: ["#fde047", "#38bdf8", "#34d399"] });
-        onFinish({ won, rival, rewardGold: won ? 550 : 140, rewardRp: won ? 28 : -6 });
+        triggerFinisher(won);
       }
     }, 500);
 
     return () => window.clearInterval(interval);
-  }, [phase, wallSet, hazardSet, isMuted, activeArt.id, activeArt.primaryColor, rival, code]);
+  }, [phase, isP2PMode, p2pRole, wallSet, hazardSet, isMuted, activeArt.id, activeArt.primaryColor, rival, code]);
 
   const cleanPlayerName = monster.name.split("/").pop() || monster.name;
+  const cleanRivalName = isP2PMode && p2pPeer ? p2pPeer.name : rival.repoData.name;
   const remainingSec = Math.max(0, Math.ceil((MATCH_MAX_TICKS - tick) * 0.5));
 
+  // ===== MODE SELECT (CPUランダム対戦 vs 近くの人とP2Pオンライン対戦) =====
+  if (phase === "MODE_SELECT") {
+    return (
+      <div className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center overflow-hidden select-none animate-[fadeIn_0.18s_ease-out]">
+        <div className="absolute inset-0 bg-cover bg-center opacity-70" style={{ backgroundImage: "url('/arena-livehack.jpg')" }} />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/75 via-black/45 to-black/85" />
+        <button
+          type="button"
+          onClick={onBackToLobby}
+          className="absolute top-4 left-5 z-20 mf-btn-blue px-5 pt-2 pb-3 text-sm font-black cursor-pointer"
+        >
+          ◀ 闘技場へ戻る
+        </button>
+
+        <div className="relative z-10 w-full max-w-2xl px-6 space-y-6 text-center">
+          <div className="mf-date-box inline-block px-10 pt-2 pb-3.5">
+            <span className="text-2xl font-black tracking-wider mf-gold-title">プログラム対戦</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <button
+              type="button"
+              onClick={() => {
+                if (!isMuted) audio.playConfirm();
+                startNewCpuMatch();
+              }}
+              className="group bg-[#0e1522]/92 hover:bg-[#142034] border-2 border-sky-400/75 hover:border-amber-300 p-6 text-left space-y-3 cursor-pointer transition-all shadow-2xl"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-lg bg-sky-500/20 border border-sky-300/60 flex items-center justify-center">
+                  <Radar className="w-6 h-6 text-sky-300" />
+                </div>
+                <div>
+                  <div className="text-xl font-black text-white">ランダム対戦</div>
+                  <div className="text-xs font-bold text-sky-300">CPUマッチング（3分間）</div>
+                </div>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                毎回異なる相手と自動マッチング。行動プログラムを書き換えながら180秒のリアルタイム戦に挑む。
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!isMuted) audio.playConfirm();
+                setP2pOfferCode("");
+                setP2pAnswerCode("");
+                setP2pRemoteCode("");
+                setP2pStatus("");
+                setPhase("P2P_LOBBY");
+              }}
+              className="group bg-[#0e1522]/92 hover:bg-[#19162d] border-2 border-emerald-400/75 hover:border-amber-300 p-6 text-left space-y-3 cursor-pointer transition-all shadow-2xl"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-lg bg-emerald-500/20 border border-emerald-300/60 flex items-center justify-center">
+                  <Users className="w-6 h-6 text-emerald-300" />
+                </div>
+                <div>
+                  <div className="text-xl font-black text-white">近くの人と対戦</div>
+                  <div className="text-xs font-bold text-emerald-300">P2Pオンライン（サーバー不要）</div>
+                </div>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                招待コードを交換するだけで2台のPCを直接接続。友達同士でリアルタイムのコード書き換え＆ハッキング対戦ができる。
+              </p>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ===== SERVERLESS P2P ONLINE LOBBY =====
+  if (phase === "P2P_LOBBY") {
+    return (
+      <div className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center overflow-hidden select-none animate-[fadeIn_0.18s_ease-out]">
+        <div className="absolute inset-0 bg-cover bg-center opacity-60" style={{ backgroundImage: "url('/arena-livehack.jpg')" }} />
+        <div className="absolute inset-0 bg-black/75" />
+        <button
+          type="button"
+          onClick={() => {
+            p2pRef.current?.close();
+            setPhase("MODE_SELECT");
+          }}
+          className="absolute top-4 left-5 z-20 mf-btn-blue px-5 pt-2 pb-3 text-sm font-black cursor-pointer"
+        >
+          ◀ 戻る
+        </button>
+
+        <div className="relative z-10 w-full max-w-xl mx-4 bg-[#0f1623]/96 border-2 border-emerald-400/75 p-6 space-y-4 shadow-2xl">
+          <div className="flex items-center justify-between border-b border-white/15 pb-3">
+            <div className="flex items-center gap-2 text-lg font-black text-emerald-300">
+              <Wifi className="w-5 h-5" /> 近くの人とオンライン対戦（P2P）
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!isMuted) audio.playSelect();
+                const p2p = new ServerlessP2PDuel();
+                p2pRef.current = p2p;
+                setupP2PHandlers(p2p);
+                p2p.connectLocalWindow();
+                setP2pStatus("同じPCの別ウィンドウを探しています…（もう1つ開いて同じボタンを押すと即接続）");
+              }}
+              className="px-3 py-1 text-xs font-black bg-sky-700/80 hover:bg-sky-600 border border-sky-300/70 text-white cursor-pointer"
+            >
+              別ウィンドウと即接続
+            </button>
+          </div>
+
+          {/* Host / Guest Tabs */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setP2pTab("HOST")}
+              className={`py-2 text-sm font-black border-2 cursor-pointer ${
+                p2pTab === "HOST" ? "bg-emerald-700/85 border-emerald-300 text-white" : "bg-black/50 border-slate-600 text-slate-300"
+              }`}
+            >
+              ① ルームを作る（ホスト）
+            </button>
+            <button
+              type="button"
+              onClick={() => setP2pTab("GUEST")}
+              className={`py-2 text-sm font-black border-2 cursor-pointer ${
+                p2pTab === "GUEST" ? "bg-sky-700/85 border-sky-300 text-white" : "bg-black/50 border-slate-600 text-slate-300"
+              }`}
+            >
+              ② ルームに参加（ゲスト）
+            </button>
+          </div>
+
+          {p2pTab === "HOST" ? (
+            <div className="space-y-3 text-xs">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    setP2pStatus("招待コードを生成中…");
+                    const p2p = new ServerlessP2PDuel();
+                    p2pRef.current = p2p;
+                    setupP2PHandlers(p2p);
+                    const codeStr = await p2p.createRoom();
+                    setP2pOfferCode(codeStr);
+                    setP2pStatus("招待コードをコピーして相手へ送ってください");
+                  } catch (e: any) {
+                    setP2pStatus(e?.message || "生成に失敗しました");
+                  }
+                }}
+                className="mf-btn-gold w-full pt-2 pb-3 text-sm font-black cursor-pointer"
+              >
+                招待コードを発行する
+              </button>
+
+              {p2pOfferCode && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-slate-300 font-bold">
+                    <span>1. この招待コードを相手へ送る</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(p2pOfferCode);
+                        setP2pStatus("招待コードをコピーしました！");
+                      }}
+                      className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 border border-amber-300/60 text-amber-200 font-black flex items-center gap-1 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" /> コピー
+                    </button>
+                  </div>
+                  <textarea readOnly value={p2pOfferCode} rows={2} className="w-full bg-black/70 border border-slate-600 p-2 font-mono text-[10px] text-emerald-300 select-all" />
+
+                  <div className="text-slate-300 font-bold">2. 相手から返ってきた応答コードを貼り付け</div>
+                  <textarea
+                    value={p2pRemoteCode}
+                    onChange={(e) => setP2pRemoteCode(e.target.value)}
+                    placeholder="相手の応答コードをここに貼り付け…"
+                    rows={2}
+                    className="w-full bg-black/70 border border-slate-600 p-2 font-mono text-[10px] text-white select-text"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        setP2pStatus("接続中…");
+                        await p2pRef.current?.acceptAnswer(p2pRemoteCode);
+                      } catch (e: any) {
+                        setP2pStatus(e?.message || "接続に失敗しました");
+                      }
+                    }}
+                    className="mf-btn-green w-full pt-2 pb-3 text-sm font-black cursor-pointer"
+                  >
+                    接続して対戦開始
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3 text-xs">
+              <div className="text-slate-300 font-bold">1. ホストから受け取った招待コードを貼り付け</div>
+              <textarea
+                value={p2pRemoteCode}
+                onChange={(e) => setP2pRemoteCode(e.target.value)}
+                placeholder="ホストの招待コードをここに貼り付け…"
+                rows={2}
+                className="w-full bg-black/70 border border-slate-600 p-2 font-mono text-[10px] text-white select-text"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    setP2pStatus("応答コードを生成中…");
+                    const p2p = new ServerlessP2PDuel();
+                    p2pRef.current = p2p;
+                    setupP2PHandlers(p2p);
+                    const ans = await p2p.joinRoom(p2pRemoteCode);
+                    setP2pAnswerCode(ans);
+                    setP2pStatus("応答コードをコピーしてホストへ送り返してください（相手が貼り付けると自動で開始します）");
+                  } catch (e: any) {
+                    setP2pStatus(e?.message || "参加に失敗しました");
+                  }
+                }}
+                className="mf-btn-gold w-full pt-2 pb-3 text-sm font-black cursor-pointer"
+              >
+                応答コードを発行する
+              </button>
+
+              {p2pAnswerCode && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-slate-300 font-bold">
+                    <span>2. この応答コードをホストへ送り返す</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(p2pAnswerCode);
+                        setP2pStatus("応答コードをコピーしました！ホストの接続待ちです…");
+                      }}
+                      className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 border border-amber-300/60 text-amber-200 font-black flex items-center gap-1 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" /> コピー
+                    </button>
+                  </div>
+                  <textarea readOnly value={p2pAnswerCode} rows={2} className="w-full bg-black/70 border border-slate-600 p-2 font-mono text-[10px] text-sky-300 select-all" />
+                </div>
+              )}
+            </div>
+          )}
+
+          {p2pStatus && (
+            <div className="px-3 py-2 bg-black/60 border border-amber-300/40 text-xs font-bold text-amber-200 text-center">
+              {p2pStatus}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ===== MATCHING & VS CUT-IN (Zero WebGL churn — instant cached 3D portraits!) =====
   if (phase === "MATCHING" || phase === "VS_CUTIN") {
     return (
       <div className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center overflow-hidden select-none animate-[fadeIn_0.2s_ease-out]">
@@ -824,22 +1308,22 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
               <Radar className="w-11 h-11 text-sky-300" />
             </div>
             <div className="space-y-1">
-              <div className="text-xs font-black tracking-[0.2em] text-sky-300">OZ-ASM ライブ・ハック競技</div>
+              <div className="text-xs font-black tracking-[0.2em] text-sky-300">プログラム対戦</div>
               <div className="text-2xl md:text-3xl font-black text-white ps2-text-outline">対戦相手を検索中...</div>
-              <div className="font-mono text-sm text-amber-200">経過時間 00:0{matchSec}</div>
+              <div className="font-mono text-sm text-amber-200">00:0{matchSec}</div>
             </div>
           </div>
         ) : (
           <div className="relative z-10 w-full h-full flex flex-col justify-between py-8 px-10 animate-[fadeIn_0.2s_ease-out]">
             <div className="flex justify-center">
               <div className="mf-date-box px-10 pt-2 pb-3.5 text-center">
-                <span className="text-xl font-black tracking-[0.2em] mf-gold-title">OZ-ASM ライブ対戦・カード決定</span>
+                <span className="text-xl font-black tracking-[0.2em] mf-gold-title">対戦カード決定</span>
               </div>
             </div>
             <div className="flex-1 grid grid-cols-12 items-center">
               <div className="col-span-5 flex flex-col items-center">
-                <div className="w-[340px] h-[340px]">
-                  <MonsterRenderer monster={monster} animationState="work" size={340} isBattleStage={true} customRotationY={0.55} />
+                <div className="w-[320px] h-[320px] flex items-center justify-center">
+                  {playerThumb && <img src={playerThumb} alt={cleanPlayerName} className="w-full h-full object-contain" />}
                 </div>
                 <div className="px-6 py-2 bg-black/75 border-2 border-sky-400/70 text-xl font-black text-white">{cleanPlayerName}</div>
               </div>
@@ -847,13 +1331,111 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
                 <span className="text-8xl font-black italic text-amber-300 ps2-text-outline">VS</span>
               </div>
               <div className="col-span-5 flex flex-col items-center">
-                <div className="w-[340px] h-[340px]">
-                  <MonsterRenderer monster={rivalMonster} animationState="work" size={340} isBattleStage={true} customRotationY={-0.55} />
+                <div className="w-[320px] h-[320px] flex items-center justify-center">
+                  {rivalThumb && <img src={rivalThumb} alt={cleanRivalName} className="w-full h-full object-contain -scale-x-100" />}
                 </div>
-                <div className="px-6 py-2 bg-black/75 border-2 border-rose-400/70 text-xl font-black text-white">{rival.repoData.name}</div>
+                <div className="px-6 py-2 bg-black/75 border-2 border-rose-400/70 text-xl font-black text-white">{cleanRivalName}</div>
               </div>
             </div>
-            <div className="text-center text-sm font-black text-amber-200 ps2-text-outline">事前プログラミング画面へ移行します…</div>
+            <div className="h-4" />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ===== VICTORY / DEFEAT FINISHER MOVIE =====
+  if (phase === "FINISHER") {
+    return (
+      <div className={`fixed inset-0 z-50 bg-black flex flex-col items-center justify-center overflow-hidden select-none ${finisherStep === "STRIKE" ? "battle-shake" : ""}`}>
+        <div className="absolute inset-0 bg-cover bg-center opacity-70" style={{ backgroundImage: "url('/arena-livehack.jpg')" }} />
+        <div className="absolute inset-0 bg-black/55" />
+
+        {finisherStep === "CUTIN" ? (
+          <div className="relative z-20 w-full flex items-center justify-center animate-[fadeIn_0.15s_ease-out]">
+            <div
+              className="w-full h-56 flex items-center justify-center gap-8 border-y-4 border-amber-300 shadow-2xl overflow-hidden"
+              style={{
+                background: wonMatch
+                  ? `linear-gradient(105deg, #020617 0%, ${activeArt.primaryColor} 45%, ${activeArt.secondaryColor} 78%, #020617 100%)`
+                  : "linear-gradient(105deg, #090308 0%, #e11d48 45%, #fb7185 78%, #090308 100%)",
+              }}
+            >
+              <div className="w-[230px] h-[230px] shrink-0">
+                {(wonMatch ? playerThumb : rivalThumb) && (
+                  <img
+                    src={wonMatch ? playerThumb : rivalThumb}
+                    alt=""
+                    className={`w-full h-full object-contain ${wonMatch ? "" : "-scale-x-100"}`}
+                  />
+                )}
+              </div>
+              <div className="text-left">
+                <div className="text-5xl font-black italic text-white ps2-text-outline">
+                  {wonMatch ? activeArt.finisherCallout : "決着の一撃！！"}
+                </div>
+                <div className="mt-2 text-base font-black text-amber-100 ps2-text-outline">
+                  {wonMatch ? cleanPlayerName : cleanRivalName}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="relative z-20 w-full max-w-4xl h-[460px] flex items-center justify-between px-12">
+            <div
+              className={`w-[320px] h-[320px] transition-transform duration-500 ease-out ${
+                wonMatch
+                  ? finisherStep === "STRIKE"
+                    ? "translate-x-48 scale-115"
+                    : "translate-x-16 scale-110"
+                  : finisherStep === "KO"
+                  ? "-translate-x-28 translate-y-10 -rotate-12 scale-85 opacity-50"
+                  : "-translate-x-8 scale-95"
+              }`}
+            >
+              {playerThumb && <img src={playerThumb} alt="" className="w-full h-full object-contain" />}
+            </div>
+
+            <div
+              className={`w-[320px] h-[320px] transition-transform duration-500 ease-out ${
+                !wonMatch
+                  ? finisherStep === "STRIKE"
+                    ? "-translate-x-48 scale-115"
+                    : "-translate-x-16 scale-110"
+                  : finisherStep === "KO"
+                  ? "translate-x-28 translate-y-10 rotate-12 scale-85 opacity-50"
+                  : "translate-x-8 scale-95"
+              }`}
+            >
+              {rivalThumb && <img src={rivalThumb} alt="" className="w-full h-full object-contain -scale-x-100" />}
+            </div>
+
+            {finisherStep === "STRIKE" && (
+              <svg viewBox="0 0 1000 460" className="absolute inset-0 w-full h-full pointer-events-none z-30 battle-slash-sweep">
+                <path
+                  d={wonMatch ? "M 120 380 Q 500 200 880 80" : "M 880 380 Q 500 200 120 80"}
+                  stroke={wonMatch ? activeArt.primaryColor : "#f43f5e"}
+                  strokeWidth="34"
+                  strokeLinecap="round"
+                  fill="none"
+                />
+                <path
+                  d={wonMatch ? "M 120 380 Q 500 200 880 80" : "M 880 380 Q 500 200 120 80"}
+                  stroke="#ffffff"
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              </svg>
+            )}
+
+            {finisherStep === "KO" && (
+              <div className="absolute inset-0 z-30 flex items-center justify-center animate-[fadeIn_0.2s_ease-out]">
+                <div className={`text-7xl md:text-8xl font-black italic ps2-text-outline ${wonMatch ? "text-amber-300" : "text-rose-400"}`}>
+                  {wonMatch ? "勝利！" : "敗北…"}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -897,16 +1479,16 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
           </button>
           <span className="font-black text-sm text-amber-200 flex items-center gap-1.5">
             <Code2 className="w-4 h-4 text-sky-400" />
-            OZ-ASM ライブ対戦
+            プログラム対戦 {isP2PMode ? "（P2P）" : ""}
           </span>
           <span className="px-2.5 py-0.5 text-xs font-mono font-black bg-slate-800 border border-sky-400/50 text-sky-300">
-            {phase === "PREP" ? `事前準備 ${prepSec}s` : phase === "FIGHT" ? `残り ${remainingSec}s` : "決着"}
+            {phase === "PREP" ? `準備 ${prepSec}s` : phase === "FIGHT" ? `残り ${remainingSec}s` : "決着"}
           </span>
           <button
             type="button"
             onClick={() => setShowRuleModal(true)}
             className="w-7 h-7 rounded-full bg-slate-800 hover:bg-amber-400 hover:text-slate-950 border border-amber-300/70 text-amber-200 flex items-center justify-center cursor-pointer"
-            title="OZ-ASM 命令リファレンス"
+            title="命令一覧"
           >
             <HelpCircle className="w-4 h-4" />
           </button>
@@ -953,16 +1535,16 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
         >
           {/* Memory & Line Budget Strip */}
           <div className="px-4 py-2 bg-[#232730] border-b border-slate-700 flex items-center justify-between text-xs font-mono">
-            <span className="text-sky-300 font-black">OZ-ASM 思考ROM</span>
+            <span className="text-sky-300 font-black">行動プログラム</span>
             <div className="flex items-center gap-3 font-black">
               <span className={liveParse.lines.length > MAX_LINES ? "text-rose-400" : "text-slate-200"}>
-                行数 {liveParse.lines.length}/{MAX_LINES}
+                {liveParse.lines.length}/{MAX_LINES}行
               </span>
               <span className={liveParse.totalCost > MAX_MEM ? "text-rose-400" : "text-amber-300"}>
-                メモリ {liveParse.totalCost}/{MAX_MEM} MEM
+                {liveParse.totalCost}/{MAX_MEM} MEM
               </span>
               {playerActiveLineNo && phase === "FIGHT" && (
-                <span className="text-emerald-300">実行中: L{playerActiveLineNo}</span>
+                <span className="text-emerald-300">L{playerActiveLineNo}</span>
               )}
             </div>
           </div>
@@ -989,17 +1571,7 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
             className="flex-1 w-full px-5 py-3 bg-[#171a21] text-emerald-200 font-mono text-sm leading-relaxed outline-none resize-none select-text"
           />
 
-          {/* Compact Cost Cheat Bar */}
-          <div className="px-4 py-1.5 bg-[#12151b] border-t border-slate-700/70 font-mono text-[10.5px] text-slate-400 flex flex-wrap gap-x-3 gap-y-0.5">
-            <span>FIRE[3]</span>
-            <span>SEEK ENEMY/HEAL/CORE/OVER[2]</span>
-            <span>DODGE[2]</span>
-            <span>SHIELD[2]</span>
-            <span>STEP UP/DOWN/LEFT/RIGHT[1]</span>
-            <span>WAIT[1]</span>
-          </div>
-
-          {/* Apply / Start Footer */}
+          {/* Apply / Start Footer (Clean — zero cluttered cheat bar!) */}
           <div className="px-4 py-2.5 bg-[#232730] border-t border-slate-700 flex items-center justify-between gap-2 shrink-0">
             <div className="min-w-0 flex-1 text-xs font-bold truncate">
               {codeError || liveParse.error ? (
@@ -1007,12 +1579,12 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
               ) : hotReloadToast ? (
                 <span className="text-emerald-300 flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> {hotReloadToast}</span>
               ) : (
-                <span className="text-slate-400">Ctrl+Enter で試合中も即座にROM書き換え</span>
+                <span className="text-slate-400">Ctrl+Enter で適用</span>
               )}
             </div>
             {phase === "PREP" ? (
               <button type="button" onClick={handleStartBattle} className="mf-btn-gold px-6 pt-1.5 pb-2.5 text-sm font-black flex items-center gap-1.5 cursor-pointer shrink-0">
-                <Play className="w-4 h-4" /> 競技開始
+                <Play className="w-4 h-4" /> 対戦開始
               </button>
             ) : phase === "FIGHT" ? (
               <button
@@ -1021,32 +1593,9 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
                 onClick={handleApplyCode}
                 className={`mf-btn-gold px-5 pt-1.5 pb-2.5 text-xs font-black flex items-center gap-1 shrink-0 ${liveParse.error ? "opacity-45 cursor-not-allowed" : "cursor-pointer"}`}
               >
-                <Zap className="w-3.5 h-3.5" /> ROM適用
+                <Zap className="w-3.5 h-3.5" /> 適用
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  const nextArena = generateRandomArena();
-                  setArenaInit(nextArena);
-                  setPlayerBot({ x: 0, y: 3, hp: 180, maxHp: 180, energy: 45, maxEnergy: 100, shield: false, overdrive: false, facing: "RIGHT", lastResult: "待機中" });
-                  setRivalBot({ x: GRID_W - 1, y: 3, hp: 180, maxHp: 180, energy: 45, maxEnergy: 100, shield: false, overdrive: false, facing: "LEFT", lastResult: "待機中" });
-                  setItems(nextArena.items);
-                  setDrones(nextArena.drones);
-                  setRivalAsmLines([...RIVAL_BASE_ASM_LINES]);
-                  setRivalCorruptedIdx(null);
-                  pHackRef.current = 0; rHackRef.current = 0;
-                  setPlayerHackGauge(0); setRivalHackGauge(0);
-                  setPlayerHackedAlert("");
-                  setLasers([]);
-                  setPrepSec(30);
-                  setPhase("PREP");
-                }}
-                className="mf-btn-gold px-5 pt-1.5 pb-2.5 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> 再戦する
-              </button>
-            )}
+            ) : null}
           </div>
 
           {/* Trace Log */}
@@ -1081,7 +1630,7 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
 
             <div className="bg-black/65 border-2 border-rose-400/60 p-2.5 space-y-1">
               <div className="flex items-center justify-between text-xs font-black">
-                <span className="text-rose-200 truncate">{rival.repoData.name} {rivalCorruptedIdx !== null ? "【汚染中】" : ""}</span>
+                <span className="text-rose-200 truncate">{cleanRivalName} {rivalCorruptedIdx !== null ? "【汚染中】" : ""}</span>
                 <span className="text-rose-300 font-mono">HACK {rivalHackGauge}%</span>
               </div>
               <div className="flex items-center gap-2 text-[11px] font-mono">
@@ -1367,18 +1916,43 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
               )}
 
               {phase === "RESULT" && (
-                <div className="absolute inset-0 z-30 bg-black/75 flex flex-col items-center justify-center gap-2 animate-[fadeIn_0.2s_ease-out]">
+                <div className="absolute inset-0 z-30 bg-black/82 flex flex-col items-center justify-center gap-5 animate-[fadeIn_0.2s_ease-out] p-6 text-center">
                   <div className={`text-6xl font-black ps2-text-outline ${wonMatch ? "text-amber-300" : "text-rose-400"}`}>
                     {wonMatch ? "勝利！" : "敗北…"}
                   </div>
-                  <div className="text-base font-black text-white">{wonMatch ? "+550G / +28 RP 獲得！" : "+140G 獲得"}</div>
+                  <div className="text-base font-black text-white">
+                    {wonMatch ? "+600G / +30 RP 獲得！" : "+160G 獲得"}
+                  </div>
+                  <div className="flex items-center gap-4 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isMuted) audio.playConfirm();
+                        if (isP2PMode) {
+                          p2pRef.current?.close();
+                          setPhase("P2P_LOBBY");
+                        } else {
+                          startNewCpuMatch();
+                        }
+                      }}
+                      className="mf-btn-gold px-6 pt-2 pb-3 text-sm font-black cursor-pointer"
+                    >
+                      {isP2PMode ? "P2Pロビーへ戻る" : "次の相手とマッチング"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        p2pRef.current?.close();
+                        onBackToLobby();
+                      }}
+                      className="mf-btn-blue px-6 pt-2 pb-3 text-sm font-black cursor-pointer"
+                    >
+                      闘技場へ戻る
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
-          </div>
-
-          <div className="text-center text-[11px] font-mono text-slate-400 shrink-0">
-            ■石柱 / ▲危険床(-12HP) / ●E(+30EN)・+(+26HP)・×2(1.8倍) / BOT(巡回お邪魔敵)
           </div>
         </div>
       </div>
@@ -1420,15 +1994,12 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
                 </div>
               </div>
               <div className="space-y-1.5 text-left">
-                <div className="text-xs font-mono font-black tracking-[0.28em] text-rose-300">
-                  EMERGENCY ALERT // CODE INTRUSION DETECTED
-                </div>
                 <div className="text-3xl md:text-4xl font-black tracking-wider text-white ps2-text-outline">
                   敵のハッキングを検知！！
                 </div>
                 <div className="text-sm md:text-base font-black text-amber-200">
-                  思考ROM <span className="font-mono text-rose-300 px-1.5 py-0.5 bg-rose-950 border border-rose-400/70">L{hackAlertOverlay.lineNo}</span> が
-                  <span className="font-mono text-white mx-1">「{hackAlertOverlay.payload}」</span>に改ざんされた！今すぐ修復してROM適用せよ！
+                  <span className="font-mono text-rose-300 px-1.5 py-0.5 bg-rose-950 border border-rose-400/70">L{hackAlertOverlay.lineNo}</span> が
+                  <span className="font-mono text-white mx-1">「{hackAlertOverlay.payload}」</span>に改ざんされた！修復して適用せよ！
                 </div>
               </div>
             </div>
@@ -1498,7 +2069,7 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
         <div onClick={() => setShowRuleModal(false)} className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div onClick={(e) => e.stopPropagation()} className="ps2-glass w-full max-w-xl px-10 pt-8 pb-10 space-y-3 text-white">
             <div className="flex items-center justify-between border-b border-amber-200/20 pb-2.5">
-              <span className="ps2-green-label px-4 pt-1 pb-2 text-base font-black">OZ-ASM 命令リファレンス</span>
+              <span className="ps2-green-label px-4 pt-1 pb-2 text-base font-black">命令一覧</span>
               <button type="button" onClick={() => setShowRuleModal(false)} className="mf-btn-blue px-4 pt-1 pb-2 text-xs font-black cursor-pointer">閉じる</button>
             </div>
             <div className="bg-black/55 border border-white/15 p-4 text-xs font-mono text-slate-100 space-y-1.5 leading-relaxed">

@@ -995,7 +995,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
           {/* Top Minimal Header Strip (Clears Top-Left Back button cleanly) */}
           <div className="relative z-10 h-16 pl-44 pr-8 flex items-center justify-between shrink-0">
             <span className="text-2xl md:text-3xl font-black tracking-wider mf-gold-title drop-shadow-[0_4px_8px_rgba(0,0,0,0.9)]">
-              OZアリーナ
+              闘技場
             </span>
             <div className="mf-date-box px-6 pt-1.5 pb-3 flex items-center gap-3 text-sm font-black">
               <span className="text-amber-300 font-mono">{battleRecord.rankPoints} RP</span>
@@ -1129,7 +1129,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                 <div className="flex items-center gap-3 min-w-0">
                   <FileCode2 className="w-6 h-6 text-sky-300 shrink-0" />
                   <span className="text-2xl md:text-[26px] font-black text-white ps2-text-outline whitespace-nowrap">
-                    AIプログラム対戦
+                    プログラム対戦
                   </span>
                 </div>
                 <button
@@ -1140,7 +1140,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                     setRuleHelpMode("LIVE_CODE");
                   }}
                   className="w-8 h-8 rounded-full bg-black/60 hover:bg-amber-400 hover:text-black border-2 border-amber-300/80 text-amber-200 font-black text-base flex items-center justify-center cursor-pointer shrink-0 transition-colors"
-                  title="AIプログラム対戦のルールを見る"
+                  title="プログラム対戦のルールを見る"
                 >
                   ?
                 </button>
@@ -1260,7 +1260,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                       : ruleHelpMode === "RANKED"
                       ? "リーグ戦のルール"
                       : ruleHelpMode === "LIVE_CODE"
-                      ? "AIプログラム対戦のルール"
+                      ? "プログラム対戦のルール"
                       : "カスタム指名のルール"}
                   </div>
                   <button
@@ -1292,9 +1292,10 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                   )}
                   {ruleHelpMode === "LIVE_CODE" && (
                     <>
-                      <p>・最初に <span className="text-amber-300">25秒の事前プログラミング時間</span> が与えられます（即スタートも可能）。</p>
-                      <p>・モンスターの思考関数 <span className="text-sky-300">decideAction(me, enemy, turn)</span> を書き、行動（ATTACK / HEAVY / GUARD / CHARGE / SPECIAL / HEAL）を返します。</p>
-                      <p>・戦闘開始後も <span className="text-emerald-300">リアルタイムでコードを書き換えて Ctrl+Enter で即反映</span> できます！相手の「溜め中！」を見て防御カウンターへ切り替えるなど、ライブコーディングで勝利を掴みましょう。</p>
+                      <p>・最大8行・上限14メモリの行動プログラムを組んで戦う <span className="text-amber-300">180秒リアルタイム対戦</span> です。</p>
+                      <p>・試合中もリアルタイムでコードを書き換えて <span className="text-emerald-300">Ctrl+Enter</span> で即座に反映できます。</p>
+                      <p>・HACKゲージが100%になると、相手のプログラムを1行だけ改ざんして妨害できます（逆に狙われたらすぐ修復！）。</p>
+                      <p>・<span className="text-sky-300">ランダム対戦（CPU）</span> に加え、サーバー不要の <span className="text-emerald-300">近くの人とオンライン対戦（P2P）</span> にも対応しています。</p>
                     </>
                   )}
                   {ruleHelpMode === "CUSTOM" && (
