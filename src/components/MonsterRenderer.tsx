@@ -23,7 +23,7 @@ function evictOldestGltfIfNeeded() {
   }
 }
 
-function loadCachedGLTF(path: string): Promise<GLTF> {
+export function loadCachedGLTF(path: string): Promise<GLTF> {
   const ready = gltfReadyCache.get(path);
   if (ready) {
     // Refresh LRU order
@@ -143,7 +143,7 @@ export function renderMonsterModelThumbnail(path: string): Promise<string> {
 }
 
 // Calibrated per-GLB Y-axis offset so each model's true front face points toward +Z
-const MODEL_FRONT_ROTATION_Y: Record<string, number> = {
+export const MODEL_FRONT_ROTATION_Y: Record<string, number> = {
   "/models/model_01.glb": Math.PI,
   "/models/model_02.glb": Math.PI / 2,
   "/models/model_03.glb": 0,

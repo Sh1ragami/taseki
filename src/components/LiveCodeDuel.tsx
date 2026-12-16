@@ -2,9 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import confetti from "canvas-confetti";
 import {
   AlertTriangle,
+  Box,
   CheckCircle2,
   Code2,
+  Eye,
   HelpCircle,
+  Map as MapIcon,
   Play,
   Radar,
   RotateCcw,
@@ -17,6 +20,7 @@ import type { RivalEntry } from "../utils/battle";
 import { buildRivalMonster, RIVAL_ROSTER } from "../utils/battle";
 import { getBattleArtById, type BattleArtId } from "../utils/battleArts";
 import { MonsterRenderer, renderMonsterModelThumbnail } from "./MonsterRenderer";
+import { LiveDuelStage3D } from "./LiveDuelStage3D";
 import { getModelPathForLanguage } from "../utils/monster";
 import { audio } from "../utils/audio";
 
@@ -404,6 +408,22 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
   const [lasers, setLasers] = useState<LaserFx[]>([]);
   const [traceLogs, setTraceLogs] = useState<string[]>(["事前設計：OZ-ASM（上限14 MEM / 8行）を編集して競技開始しよう！"]);
   const [wonMatch, setWonMatch] = useState<boolean>(false);
+  const [viewMode, setViewMode] = useState<"3D" | "2D">("3D");
+  const [showMinimap, setShowMinimap] = useState<boolean>(true);
+  const [cameraPreset, setCameraPreset] = useState<"TACTICAL" | "DYNAMIC">("TACTICAL");
+
+  const wallsArray = useMemo(() => Array.from(wallSet), [wallSet]);
+  const hazardsArray = useMemo(() => Array.from(hazardSet), [hazardSet]);
+  const items3D = useMemo(
+    () =>
+      items.map((it) => ({
+        id: it.x * 100 + it.y * 10 + (it.type === "ENERGY" ? 1 : it.type === "HEAL" ? 2 : 3),
+        ...it,
+      })),
+    [items]
+  );
+  const playerModelPath = monster.modelPath || getModelPathForLanguage(monster.language);
+  const rivalModelPath = rivalMonster.modelPath || getModelPathForLanguage(rivalMonster.language);
 
   const appliedRef = useRef<ParsedAsmLine[]>(appliedLines);
   const rivalAsmRef = useRef<string[]>(rivalAsmLines);
@@ -1035,63 +1055,264 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
             </div>
           </div>
 
-          {/* 9x7 Arena Grid */}
-          <div className="flex-1 min-h-0 flex items-center justify-center py-3 relative">
-            <div
-              className="relative w-full max-w-[640px] aspect-[9/7] bg-[#131d28] border-2 border-[#b7894a]/80 shadow-2xl grid"
-              style={{ gridTemplateColumns: `repeat(${GRID_W}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${GRID_H}, minmax(0, 1fr))` }}
-            >
-              {Array.from({ length: GRID_W * GRID_H }).map((_, idx) => {
-                const x = idx % GRID_W;
-                const y = Math.floor(idx / GRID_W);
-                const wall = wallSet.has(`${x},${y}`);
-                const isHazard = hazardSet.has(`${x},${y}`);
-                const item = items.find((it) => it.x === x && it.y === y);
-                const drone = drones.find((d) => d.x === x && d.y === y);
-                const isP = playerBot.x === x && playerBot.y === y;
-                const isR = rivalBot.x === x && rivalBot.y === y;
+          {/* 3D Monster Battle Space (Default) + Toggleable 2D Tactical Map & Minimap */}
+          <div className="flex-1 min-h-0 flex flex-col py-2 relative">
+            {/* Compact View & Map Toolbar */}
+            <div className="flex items-center justify-between mb-2 shrink-0 relative z-20">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isMuted) audio.playSelect();
+                    setViewMode("3D");
+                  }}
+                  className={`px-3 py-1 text-xs font-black border flex items-center gap-1.5 cursor-pointer transition-all ${
+                    viewMode === "3D"
+                      ? "bg-sky-600/90 border-sky-300 text-white"
+                      : "bg-black/60 border-slate-600 text-slate-300 hover:border-sky-400"
+                  }`}
+                >
+                  <Box className="w-3.5 h-3.5" /> 3Dバトル視点
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isMuted) audio.playSelect();
+                    setViewMode("2D");
+                  }}
+                  className={`px-3 py-1 text-xs font-black border flex items-center gap-1.5 cursor-pointer transition-all ${
+                    viewMode === "2D"
+                      ? "bg-amber-600/90 border-amber-300 text-white"
+                      : "bg-black/60 border-slate-600 text-slate-300 hover:border-amber-300"
+                  }`}
+                >
+                  <MapIcon className="w-3.5 h-3.5" /> 2D戦術マップ
+                </button>
+              </div>
 
-                return (
-                  <div
-                    key={`${x}-${y}`}
-                    className={`border border-slate-700/45 relative flex items-center justify-center ${
-                      wall ? "bg-gradient-to-br from-[#5e4d3a] to-[#342a1f] border-[#8c7355]/70" : isHazard ? "bg-gradient-to-br from-orange-950/90 to-rose-950/90 border-orange-500/55" : "bg-[#111b24]"
+              {viewMode === "3D" && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isMuted) audio.playSelect();
+                      setCameraPreset((c) => (c === "TACTICAL" ? "DYNAMIC" : "TACTICAL"));
+                    }}
+                    className="px-2.5 py-1 text-[11px] font-black bg-black/60 hover:bg-slate-800 border border-slate-600 text-slate-200 flex items-center gap-1 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-sky-300" />
+                    {cameraPreset === "TACTICAL" ? "俯瞰カメラ" : "迫力カメラ"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isMuted) audio.playSelect();
+                      setShowMinimap((v) => !v);
+                    }}
+                    className={`px-2.5 py-1 text-[11px] font-black border flex items-center gap-1 cursor-pointer ${
+                      showMinimap
+                        ? "bg-emerald-900/75 border-emerald-400/75 text-emerald-200"
+                        : "bg-black/60 border-slate-600 text-slate-400"
                     }`}
                   >
-                    {isHazard && !isP && !isR && !drone && <span className="text-[10px] font-mono font-black text-orange-400/90">▲-12</span>}
-                    {item && !isP && !isR && (
-                      <div className={`w-6 h-6 rounded-full border-2 border-white flex items-center justify-center text-[9px] font-black text-slate-950 animate-pulse ${item.type === "ENERGY" ? "bg-amber-400" : item.type === "HEAL" ? "bg-emerald-400" : "bg-fuchsia-400"}`}>
-                        {item.type === "ENERGY" ? "E" : item.type === "HEAL" ? "+" : "×2"}
-                      </div>
-                    )}
-                    {drone && !isP && !isR && (
-                      <div className="w-8 h-8 rounded-full bg-gradient-to-br from-rose-500 to-purple-900 border-2 border-rose-200 flex items-center justify-center text-[9px] font-mono font-black text-white">BOT</div>
-                    )}
-                    {isP && (
-                      <div className={`relative w-full h-full flex items-center justify-center ${playerBot.overdrive ? "ring-2 ring-inset ring-fuchsia-300 bg-fuchsia-500/20" : playerBot.shield ? "ring-2 ring-inset ring-cyan-300 bg-cyan-500/20" : "bg-sky-500/20"}`}>
-                        {playerThumb ? <img src={playerThumb} alt="" className="w-[88%] h-[88%] object-contain" /> : <span className="text-xs font-black text-sky-300">YOU</span>}
-                        {playerBot.shield && <Shield className="w-4 h-4 text-cyan-200 absolute top-0.5 right-0.5" />}
-                      </div>
-                    )}
-                    {isR && (
-                      <div className={`relative w-full h-full flex items-center justify-center ${rivalBot.overdrive ? "ring-2 ring-inset ring-fuchsia-300 bg-fuchsia-500/20" : rivalBot.shield ? "ring-2 ring-inset ring-rose-300 bg-rose-500/25" : "bg-rose-500/20"}`}>
-                        {rivalThumb ? <img src={rivalThumb} alt="" className="w-[88%] h-[88%] object-contain" /> : <span className="text-xs font-black text-rose-300">CPU</span>}
-                        {rivalBot.shield && <Shield className="w-4 h-4 text-rose-200 absolute top-0.5 right-0.5" />}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                    <MapIcon className="w-3.5 h-3.5" />
+                    ミニマップ {showMinimap ? "ON" : "OFF"}
+                  </button>
+                </div>
+              )}
+            </div>
 
-              <svg viewBox={`0 0 ${GRID_W * 100} ${GRID_H * 100}`} className="absolute inset-0 w-full h-full pointer-events-none z-20">
-                {lasers.map((l) => (
-                  <g key={l.id}>
-                    <line x1={l.fromX * 100 + 50} y1={l.fromY * 100 + 50} x2={l.toX * 100 + 50} y2={l.toY * 100 + 50} stroke={l.color} strokeWidth={l.hit ? 14 : 8} strokeLinecap="round" opacity="0.9" />
-                    <line x1={l.fromX * 100 + 50} y1={l.fromY * 100 + 50} x2={l.toX * 100 + 50} y2={l.toY * 100 + 50} stroke="#ffffff" strokeWidth="4" strokeLinecap="round" />
-                    {l.hit && <circle cx={l.toX * 100 + 50} cy={l.toY * 100 + 50} r="28" fill="#fde047" opacity="0.85" />}
-                  </g>
-                ))}
-              </svg>
+            {/* MAIN STAGE AREA */}
+            <div className="flex-1 min-h-0 relative flex items-center justify-center border-2 border-[#b7894a]/75 bg-[#080d16]/85 overflow-hidden shadow-2xl">
+              {viewMode === "3D" ? (
+                <>
+                  <LiveDuelStage3D
+                    gridW={GRID_W}
+                    gridH={GRID_H}
+                    walls={wallsArray}
+                    hazards={hazardsArray}
+                    items={items3D}
+                    drones={drones}
+                    playerBot={playerBot}
+                    rivalBot={rivalBot}
+                    lasers={lasers}
+                    playerModelPath={playerModelPath}
+                    rivalModelPath={rivalModelPath}
+                    cameraPreset={cameraPreset}
+                  />
+
+                  {/* Subtle Drag Hint */}
+                  <div className="absolute top-2.5 left-3 pointer-events-none px-2.5 py-0.5 bg-black/55 border border-white/15 text-[10px] font-bold text-slate-300">
+                    ドラッグで3D視点回転
+                  </div>
+
+                  {/* COMPACT 2D TACTICAL MINIMAP OVERLAY (Click to expand to full 2D map!) */}
+                  {showMinimap && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isMuted) audio.playSelect();
+                        setViewMode("2D");
+                      }}
+                      title="クリックで2D戦術マップを拡大表示"
+                      className="absolute bottom-2.5 right-2.5 z-20 w-[166px] bg-black/82 hover:bg-black/92 border-2 border-amber-400/75 hover:border-amber-300 p-1.5 shadow-2xl cursor-pointer transition-all group"
+                    >
+                      <div className="flex items-center justify-between text-[9px] font-black text-amber-200 mb-1 px-0.5">
+                        <span>2Dマップ</span>
+                        <span className="text-slate-400 group-hover:text-amber-300">拡大 ↗</span>
+                      </div>
+                      <div
+                        className="w-full aspect-[9/7] bg-[#0f1722] border border-slate-700 grid"
+                        style={{
+                          gridTemplateColumns: `repeat(${GRID_W}, minmax(0, 1fr))`,
+                          gridTemplateRows: `repeat(${GRID_H}, minmax(0, 1fr))`,
+                        }}
+                      >
+                        {Array.from({ length: GRID_W * GRID_H }).map((_, idx) => {
+                          const x = idx % GRID_W;
+                          const y = Math.floor(idx / GRID_W);
+                          const wall = wallSet.has(`${x},${y}`);
+                          const isHazard = hazardSet.has(`${x},${y}`);
+                          const item = items.find((it) => it.x === x && it.y === y);
+                          const drone = drones.find((d) => d.x === x && d.y === y);
+                          const isP = playerBot.x === x && playerBot.y === y;
+                          const isR = rivalBot.x === x && rivalBot.y === y;
+                          return (
+                            <div
+                              key={`mm-${x}-${y}`}
+                              className={`border-[0.5px] border-slate-800/70 flex items-center justify-center ${
+                                wall ? "bg-[#6d5943]" : isHazard ? "bg-rose-950" : "bg-[#111b24]"
+                              }`}
+                            >
+                              {isP ? (
+                                <span className="w-2.5 h-2.5 rounded-full bg-sky-400 ring-1 ring-white" />
+                              ) : isR ? (
+                                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 ring-1 ring-white" />
+                              ) : drone ? (
+                                <span className="w-2 h-2 rounded-full bg-fuchsia-400" />
+                              ) : item ? (
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    item.type === "ENERGY"
+                                      ? "bg-amber-300"
+                                      : item.type === "HEAL"
+                                      ? "bg-emerald-400"
+                                      : "bg-fuchsia-300"
+                                  }`}
+                                />
+                              ) : isHazard ? (
+                                <span className="w-1 h-1 bg-orange-400" />
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </button>
+                  )}
+                </>
+              ) : (
+                <div className="w-full h-full flex items-center justify-center p-3">
+                  <div
+                    className="relative w-full max-w-[600px] aspect-[9/7] bg-[#131d28] border border-slate-600/80 shadow-2xl grid"
+                    style={{
+                      gridTemplateColumns: `repeat(${GRID_W}, minmax(0, 1fr))`,
+                      gridTemplateRows: `repeat(${GRID_H}, minmax(0, 1fr))`,
+                    }}
+                  >
+                    {Array.from({ length: GRID_W * GRID_H }).map((_, idx) => {
+                      const x = idx % GRID_W;
+                      const y = Math.floor(idx / GRID_W);
+                      const wall = wallSet.has(`${x},${y}`);
+                      const isHazard = hazardSet.has(`${x},${y}`);
+                      const item = items.find((it) => it.x === x && it.y === y);
+                      const drone = drones.find((d) => d.x === x && d.y === y);
+                      const isP = playerBot.x === x && playerBot.y === y;
+                      const isR = rivalBot.x === x && rivalBot.y === y;
+
+                      return (
+                        <div
+                          key={`${x}-${y}`}
+                          className={`border border-slate-700/45 relative flex items-center justify-center ${
+                            wall
+                              ? "bg-gradient-to-br from-[#5e4d3a] to-[#342a1f] border-[#8c7355]/70"
+                              : isHazard
+                              ? "bg-gradient-to-br from-orange-950/90 to-rose-950/90 border-orange-500/55"
+                              : "bg-[#111b24]"
+                          }`}
+                        >
+                          {isHazard && !isP && !isR && !drone && (
+                            <span className="text-[10px] font-mono font-black text-orange-400/90">▲-12</span>
+                          )}
+                          {item && !isP && !isR && (
+                            <div
+                              className={`w-6 h-6 rounded-full border-2 border-white flex items-center justify-center text-[9px] font-black text-slate-950 animate-pulse ${
+                                item.type === "ENERGY"
+                                  ? "bg-amber-400"
+                                  : item.type === "HEAL"
+                                  ? "bg-emerald-400"
+                                  : "bg-fuchsia-400"
+                              }`}
+                            >
+                              {item.type === "ENERGY" ? "E" : item.type === "HEAL" ? "+" : "×2"}
+                            </div>
+                          )}
+                          {drone && !isP && !isR && (
+                            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-rose-500 to-purple-900 border-2 border-rose-200 flex items-center justify-center text-[9px] font-mono font-black text-white">
+                              BOT
+                            </div>
+                          )}
+                          {isP && (
+                            <div
+                              className={`relative w-full h-full flex items-center justify-center ${
+                                playerBot.overdrive
+                                  ? "ring-2 ring-inset ring-fuchsia-300 bg-fuchsia-500/20"
+                                  : playerBot.shield
+                                  ? "ring-2 ring-inset ring-cyan-300 bg-cyan-500/20"
+                                  : "bg-sky-500/20"
+                              }`}
+                            >
+                              {playerThumb ? (
+                                <img src={playerThumb} alt="" className="w-[88%] h-[88%] object-contain" />
+                              ) : (
+                                <span className="text-xs font-black text-sky-300">YOU</span>
+                              )}
+                              {playerBot.shield && <Shield className="w-4 h-4 text-cyan-200 absolute top-0.5 right-0.5" />}
+                            </div>
+                          )}
+                          {isR && (
+                            <div
+                              className={`relative w-full h-full flex items-center justify-center ${
+                                rivalBot.overdrive
+                                  ? "ring-2 ring-inset ring-fuchsia-300 bg-fuchsia-500/20"
+                                  : rivalBot.shield
+                                  ? "ring-2 ring-inset ring-rose-300 bg-rose-500/25"
+                                  : "bg-rose-500/20"
+                              }`}
+                            >
+                              {rivalThumb ? (
+                                <img src={rivalThumb} alt="" className="w-[88%] h-[88%] object-contain" />
+                              ) : (
+                                <span className="text-xs font-black text-rose-300">CPU</span>
+                              )}
+                              {rivalBot.shield && <Shield className="w-4 h-4 text-rose-200 absolute top-0.5 right-0.5" />}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    <svg viewBox={`0 0 ${GRID_W * 100} ${GRID_H * 100}`} className="absolute inset-0 w-full h-full pointer-events-none z-20">
+                      {lasers.map((l) => (
+                        <g key={l.id}>
+                          <line x1={l.fromX * 100 + 50} y1={l.fromY * 100 + 50} x2={l.toX * 100 + 50} y2={l.toY * 100 + 50} stroke={l.color} strokeWidth={l.hit ? 14 : 8} strokeLinecap="round" opacity="0.9" />
+                          <line x1={l.fromX * 100 + 50} y1={l.fromY * 100 + 50} x2={l.toX * 100 + 50} y2={l.toY * 100 + 50} stroke="#ffffff" strokeWidth="4" strokeLinecap="round" />
+                          {l.hit && <circle cx={l.toX * 100 + 50} cy={l.toY * 100 + 50} r="28" fill="#fde047" opacity="0.85" />}
+                        </g>
+                      ))}
+                    </svg>
+                  </div>
+                </div>
+              )}
 
               {phase === "RESULT" && (
                 <div className="absolute inset-0 z-30 bg-black/75 flex flex-col items-center justify-center gap-2 animate-[fadeIn_0.2s_ease-out]">
