@@ -781,7 +781,7 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
   if (phase === "MATCHING" || phase === "VS_CUTIN") {
     return (
       <div className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center overflow-hidden select-none animate-[fadeIn_0.2s_ease-out]">
-        <div className="absolute inset-0 bg-cover bg-center opacity-55" style={{ backgroundImage: "url('/arena-battle.jpg')" }} />
+        <div className="absolute inset-0 bg-cover bg-center opacity-70" style={{ backgroundImage: "url('/arena-livehack.jpg')" }} />
         <div className="absolute inset-0 bg-gradient-to-b from-black/75 via-black/40 to-black/80" />
         {phase === "MATCHING" ? (
           <div className="relative z-10 flex flex-col items-center gap-6 text-center">
@@ -828,9 +828,13 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#11151d] text-slate-100 flex flex-col overflow-hidden select-none animate-[fadeIn_0.18s_ease-out]">
+    <div className="fixed inset-0 z-50 bg-[#0d1118] text-slate-100 flex flex-col overflow-hidden select-none animate-[fadeIn_0.18s_ease-out]">
+      <div
+        className="absolute inset-0 bg-cover bg-center opacity-22 pointer-events-none"
+        style={{ backgroundImage: "url('/arena-livehack.jpg')" }}
+      />
       {/* Top Bar */}
-      <div className="h-12 px-4 bg-[#191f2a] border-b border-slate-700/80 flex items-center justify-between shrink-0">
+      <div className="relative z-10 h-12 px-4 bg-[#191f2a]/92 border-b border-slate-700/80 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3">
           <button type="button" onClick={onBackToLobby} className="mf-btn-blue px-4 pt-1 pb-2 text-xs font-black cursor-pointer">
             ◀ ロビーへ戻る
