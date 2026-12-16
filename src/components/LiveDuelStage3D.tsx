@@ -50,6 +50,7 @@ interface LiveDuelStage3DProps {
   playerModelPath: string;
   rivalModelPath: string;
   cameraPreset: "TACTICAL" | "DYNAMIC";
+  isPlayerHacked?: boolean;
 }
 
 const TILE_SIZE = 2.0;
@@ -88,6 +89,7 @@ export const LiveDuelStage3D: React.FC<LiveDuelStage3DProps> = React.memo(
     playerModelPath,
     rivalModelPath,
     cameraPreset,
+    isPlayerHacked = false,
   }) => {
     const mountRef = useRef<HTMLDivElement | null>(null);
 
@@ -99,8 +101,16 @@ export const LiveDuelStage3D: React.FC<LiveDuelStage3DProps> = React.memo(
       rivalBot,
       lasers,
       cameraPreset,
+      isPlayerHacked,
     });
-    stateRef.current = { items, drones, playerBot, rivalBot, lasers, cameraPreset };
+    stateRef.current = { items, drones, playerBot, rivalBot, lasers, cameraPreset, isPlayerHacked };
+
+    // Shared texture refs so rebuilds reuse loaded textures cleanly
+    const texRef = useRef<{
+      pillar?: THREE.Texture;
+      hazard?: THREE.Texture;
+      floor?: THREE.Texture;
+    }>({});
 
     // Drag orbit offset
     const orbitYawRef = useRef(0);
@@ -117,58 +127,53 @@ export const LiveDuelStage3D: React.FC<LiveDuelStage3DProps> = React.memo(
       }
       hazardMeshesRef.current = [];
 
-      const wallGeo = new THREE.BoxGeometry(TILE_SIZE * 0.88, 2.35, TILE_SIZE * 0.88);
-      const wallCapGeo = new THREE.BoxGeometry(TILE_SIZE * 0.94, 0.24, TILE_SIZE * 0.94);
+      const wallGeo = new THREE.BoxGeometry(TILE_SIZE * 0.9, 2.45, TILE_SIZE * 0.9);
+      const wallCapGeo = new THREE.BoxGeometry(TILE_SIZE * 0.98, 0.24, TILE_SIZE * 0.98);
       const wallMat = new THREE.MeshStandardMaterial({
-        color: 0x574838,
-        roughness: 0.78,
-        metalness: 0.12,
+        map: texRef.current.pillar || null,
+        bumpMap: texRef.current.pillar || null,
+        bumpScale: 0.08,
+        color: 0xffffff,
+        roughness: 0.62,
+        metalness: 0.25,
       });
       const wallCapMat = new THREE.MeshStandardMaterial({
-        color: 0x8f7450,
-        roughness: 0.55,
-        metalness: 0.28,
+        map: texRef.current.pillar || null,
+        color: 0xd9b372,
+        roughness: 0.45,
+        metalness: 0.45,
       });
 
       wallKeys.forEach((key) => {
         const [sx, sy] = key.split(",").map(Number);
         const [wx, wz] = gridToWorld(sx, sy, gridW, gridH);
         const pillar = new THREE.Mesh(wallGeo, wallMat);
-        pillar.position.set(wx, 1.18, wz);
+        pillar.position.set(wx, 1.22, wz);
         group.add(pillar);
 
         const cap = new THREE.Mesh(wallCapGeo, wallCapMat);
-        cap.position.set(wx, 2.42, wz);
+        cap.position.set(wx, 2.52, wz);
         group.add(cap);
       });
 
-      const hazGeo = new THREE.PlaneGeometry(TILE_SIZE * 0.86, TILE_SIZE * 0.86);
-      const hazFrameGeo = new THREE.RingGeometry(TILE_SIZE * 0.3, TILE_SIZE * 0.4, 4);
+      const hazGeo = new THREE.PlaneGeometry(TILE_SIZE * 0.92, TILE_SIZE * 0.92);
 
       hazardKeys.forEach((key) => {
         const [sx, sy] = key.split(",").map(Number);
         const [wx, wz] = gridToWorld(sx, sy, gridW, gridH);
-        const hazMat = new THREE.MeshBasicMaterial({
-          color: 0xe11d48,
-          transparent: true,
-          opacity: 0.62,
+        const hazMat = new THREE.MeshStandardMaterial({
+          map: texRef.current.hazard || null,
+          emissiveMap: texRef.current.hazard || null,
+          emissive: new THREE.Color(0xff4d1a),
+          emissiveIntensity: 0.95,
+          roughness: 0.4,
+          metalness: 0.2,
         });
         const tile = new THREE.Mesh(hazGeo, hazMat);
         tile.rotation.x = -Math.PI / 2;
-        tile.position.set(wx, 0.05, wz);
+        tile.position.set(wx, 0.055, wz);
         group.add(tile);
         hazardMeshesRef.current.push(tile);
-
-        const ringMat = new THREE.MeshBasicMaterial({
-          color: 0xfb923c,
-          transparent: true,
-          opacity: 0.85,
-        });
-        const ring = new THREE.Mesh(hazFrameGeo, ringMat);
-        ring.rotation.x = -Math.PI / 2;
-        ring.rotation.z = Math.PI / 4;
-        ring.position.set(wx, 0.07, wz);
-        group.add(ring);
       });
     };
 
@@ -194,25 +199,41 @@ export const LiveDuelStage3D: React.FC<LiveDuelStage3DProps> = React.memo(
       container.appendChild(renderer.domElement);
 
       const scene = new THREE.Scene();
-      scene.fog = new THREE.FogExp2(0x090f1a, 0.016);
+
+      // Load high-craft generated 3D textures (pillar stone, lava rune trap, arcane-cyber arena floor)
+      const texLoader = new THREE.TextureLoader();
+      const loadTex = (url: string) => {
+        const tex = texLoader.load(url);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        return tex;
+      };
+      const pillarTex = loadTex("/textures/duel-pillar-stone.jpg");
+      const hazardTex = loadTex("/textures/duel-hazard-lava.jpg");
+      const floorTex = loadTex("/textures/duel-arena-floor.jpg");
+      texRef.current = { pillar: pillarTex, hazard: hazardTex, floor: floorTex };
 
       const camera = new THREE.PerspectiveCamera(42, width / height, 0.5, 140);
       camera.position.set(0, 14.5, 16.2);
       camera.lookAt(0, 0.4, 0.2);
 
-      // Cinematic Colosseum Lighting
-      scene.add(new THREE.HemisphereLight(0xc7e2ff, 0x1e293b, 1.25));
-      const keyLight = new THREE.DirectionalLight(0xfff1d6, 1.85);
+      // Cinematic Colosseum Lighting + Emergency Alert Light
+      scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 1.45));
+      const keyLight = new THREE.DirectionalLight(0xfff1d6, 2.0);
       keyLight.position.set(12, 24, 16);
       scene.add(keyLight);
 
-      const blueRim = new THREE.PointLight(0x38bdf8, 2.2, 30);
+      const blueRim = new THREE.PointLight(0x38bdf8, 2.4, 34);
       blueRim.position.set(-11, 6, 4);
       scene.add(blueRim);
 
-      const roseRim = new THREE.PointLight(0xf43f5e, 2.2, 30);
+      const roseRim = new THREE.PointLight(0xf43f5e, 2.4, 34);
       roseRim.position.set(11, 6, 4);
       scene.add(roseRim);
+
+      const alertLight = new THREE.PointLight(0xff1e38, 0, 42);
+      alertLight.position.set(0, 10, 4);
+      scene.add(alertLight);
 
       // ===== 1. ARENA FLOOR & STONE COLOSSEUM RIM =====
       const floorW = gridW * TILE_SIZE;
@@ -240,10 +261,10 @@ export const LiveDuelStage3D: React.FC<LiveDuelStage3DProps> = React.memo(
       rightRail.position.x = floorW / 2 + 0.55;
       scene.add(rightRail);
 
-      // 4 Corner Colosseum Columns
-      const colGeo = new THREE.CylinderGeometry(0.55, 0.68, 4.4, 8);
-      const colMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7, metalness: 0.25 });
-      const beaconGeo = new THREE.OctahedronGeometry(0.38, 0);
+      // 4 Corner Colosseum Columns (Textured ancient stone)
+      const colGeo = new THREE.CylinderGeometry(0.58, 0.72, 4.5, 8);
+      const colMat = new THREE.MeshStandardMaterial({ map: pillarTex, color: 0xb8c4d4, roughness: 0.65, metalness: 0.3 });
+      const beaconGeo = new THREE.OctahedronGeometry(0.42, 0);
       [
         [-floorW / 2 - 0.7, -floorH / 2 - 0.7, 0x38bdf8],
         [floorW / 2 + 0.7, -floorH / 2 - 0.7, 0xf43f5e],
@@ -257,14 +278,14 @@ export const LiveDuelStage3D: React.FC<LiveDuelStage3DProps> = React.memo(
           beaconGeo,
           new THREE.MeshBasicMaterial({ color: col })
         );
-        crystal.position.set(cx, 4.7, cz);
+        crystal.position.set(cx, 4.75, cz);
         scene.add(crystal);
       });
 
-      // Checkerboard arena tiles + crisp cyber grid lines
-      const tileGeo = new THREE.PlaneGeometry(TILE_SIZE * 0.96, TILE_SIZE * 0.96);
-      const tileLightMat = new THREE.MeshStandardMaterial({ color: 0x162231, roughness: 0.65, metalness: 0.18 });
-      const tileDarkMat = new THREE.MeshStandardMaterial({ color: 0x111a26, roughness: 0.7, metalness: 0.18 });
+      // Textured Arcane-Cyber Stone Arena Tiles (subtle checker contrast for crystal-clear 9x7 readability!)
+      const tileGeo = new THREE.PlaneGeometry(TILE_SIZE * 0.98, TILE_SIZE * 0.98);
+      const tileLightMat = new THREE.MeshStandardMaterial({ map: floorTex, color: 0xe2e8f0, roughness: 0.58, metalness: 0.25 });
+      const tileDarkMat = new THREE.MeshStandardMaterial({ map: floorTex, color: 0xaab8c8, roughness: 0.64, metalness: 0.22 });
       for (let gx = 0; gx < gridW; gx++) {
         for (let gy = 0; gy < gridH; gy++) {
           const [wx, wz] = gridToWorld(gx, gy, gridW, gridH);
@@ -362,7 +383,7 @@ export const LiveDuelStage3D: React.FC<LiveDuelStage3DProps> = React.memo(
             const box = new THREE.Box3().setFromObject(cloned);
             const dim = box.getSize(new THREE.Vector3());
             const maxDim = Math.max(dim.x, dim.y, dim.z, 0.001);
-            const scale = 1.95 / maxDim;
+            const scale = 2.38 / maxDim;
             cloned.scale.setScalar(scale);
 
             const scaledBox = new THREE.Box3().setFromObject(cloned);
@@ -412,10 +433,13 @@ export const LiveDuelStage3D: React.FC<LiveDuelStage3DProps> = React.memo(
         camera.position.z += (desiredCamZ - camera.position.z) * Math.min(1, dt * 6);
         camera.lookAt(0, 0.55, 0.25);
 
-        // Pulse hazard lava tiles
-        const hazPulse = 0.48 + Math.sin(t * 4.5) * 0.22;
+        // Emergency red strobe light + camera rumble when cockpit is hacked!
+        alertLight.intensity = cur.isPlayerHacked ? 3.5 + Math.sin(t * 16) * 2.5 : 0;
+
+        // Pulse hazard lava rune tiles
+        const hazGlow = 0.75 + Math.sin(t * 4.8) * 0.45;
         hazardMeshesRef.current.forEach((m) => {
-          (m.material as THREE.MeshBasicMaterial).opacity = hazPulse;
+          (m.material as THREE.MeshStandardMaterial).emissiveIntensity = hazGlow;
         });
 
         // Smoothly interpolate Player & Rival monsters across the 3D battlefield

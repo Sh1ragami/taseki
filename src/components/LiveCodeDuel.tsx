@@ -383,6 +383,7 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
   const [hotReloadToast, setHotReloadToast] = useState<string>("");
   const [playerActiveLineNo, setPlayerActiveLineNo] = useState<number | null>(null);
   const [playerHackedAlert, setPlayerHackedAlert] = useState<string>("");
+  const [hackAlertOverlay, setHackAlertOverlay] = useState<{ id: number; lineNo: number; payload: string } | null>(null);
 
   // Rival Live OZ-ASM (Can be hacked 1 line at a time!)
   const [rivalAsmLines, setRivalAsmLines] = useState<string[]>([...RIVAL_BASE_ASM_LINES]);
@@ -732,7 +733,19 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
           const reparsed = parseOzAsm(sabotagedSrc);
           if (!reparsed.error) setAppliedLines(reparsed.lines);
           setPlayerHackedAlert(`警告！敵があなたのコード L${victim.idx + 1} を改ざんしました！書き直して適用せよ！`);
-          if (!isMuted) audio.playCounterHit();
+          const alertId = Date.now();
+          setHackAlertOverlay({
+            id: alertId,
+            lineNo: victim.idx + 1,
+            payload: sabotage.split(";")[0].trim(),
+          });
+          window.setTimeout(() => {
+            setHackAlertOverlay((cur) => (cur && cur.id === alertId ? null : cur));
+          }, 2400);
+          if (!isMuted) {
+            audio.playCounterHit();
+            window.setTimeout(() => audio.playError(), 160);
+          }
           pTrace = `⚠ 緊急警告：敵のコード・インジェクション被弾（L${victim.idx + 1}汚染）！`;
         }
       }
@@ -848,13 +861,36 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#0d1118] text-slate-100 flex flex-col overflow-hidden select-none animate-[fadeIn_0.18s_ease-out]">
+    <div
+      className={`fixed inset-0 z-50 bg-[#080c12] text-slate-100 flex flex-col overflow-hidden select-none animate-[fadeIn_0.18s_ease-out] ${
+        hackAlertOverlay ? "battle-shake" : ""
+      }`}
+    >
+      {/* Bespoke Generated Mecha-Fantasy Cockpit HUD Outer Frame */}
       <div
-        className="absolute inset-0 bg-cover bg-center opacity-22 pointer-events-none"
-        style={{ backgroundImage: "url('/arena-livehack.jpg')" }}
+        className="absolute inset-0 bg-cover bg-center opacity-95 pointer-events-none"
+        style={{ backgroundImage: "url('/ui/cockpit-hud-frame.jpg')" }}
       />
-      {/* Top Bar */}
-      <div className="relative z-10 h-12 px-4 bg-[#191f2a]/92 border-b border-slate-700/80 flex items-center justify-between shrink-0">
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            "radial-gradient(circle at 50% 50%, rgba(7,12,20,0.48) 0%, rgba(7,12,20,0.68) 72%, rgba(4,8,14,0.88) 100%)",
+        }}
+      />
+
+      {/* Persistent Red Emergency Cockpit Vignette while Player Code is Hacked/Corrupted */}
+      {playerHackedAlert && (
+        <div
+          className="absolute inset-0 pointer-events-none z-30 animate-pulse"
+          style={{
+            boxShadow: "inset 0 0 95px rgba(225, 29, 72, 0.72), inset 0 0 24px rgba(251, 113, 133, 0.85)",
+          }}
+        />
+      )}
+
+      {/* Cockpit Top Canopy Bar */}
+      <div className="relative z-20 h-12 px-4 bg-gradient-to-b from-[#161e2b]/95 to-[#0c121b]/92 border-b-2 border-[#b7894a]/75 flex items-center justify-between shrink-0 shadow-[0_4px_18px_rgba(0,0,0,0.65)]">
         <div className="flex items-center gap-3">
           <button type="button" onClick={onBackToLobby} className="mf-btn-blue px-4 pt-1 pb-2 text-xs font-black cursor-pointer">
             ◀ ロビーへ戻る
@@ -907,8 +943,14 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
       </div>
 
       {/* Main Split: LEFT (OZ-ASM Editor + Budget + Trace) | RIGHT (9x7 Arena) */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div className="w-[46%] flex flex-col bg-[#1b1e24] border-r border-slate-700">
+      {/* Cockpit Dual-Console Interior */}
+      <div className="relative z-10 flex-1 min-h-0 flex overflow-hidden p-2.5 gap-2.5">
+        {/* LEFT COCKPIT CONSOLE: OZ-ASM Thought ROM Terminal */}
+        <div
+          className={`w-[45%] flex flex-col bg-[#0e141e]/92 border-2 shadow-[0_0_28px_rgba(0,0,0,0.8)] overflow-hidden transition-colors ${
+            playerHackedAlert ? "border-rose-500 shadow-[0_0_30px_rgba(244,63,94,0.55)]" : "border-[#8a6a3b]/85"
+          }`}
+        >
           {/* Memory & Line Budget Strip */}
           <div className="px-4 py-2 bg-[#232730] border-b border-slate-700 flex items-center justify-between text-xs font-mono">
             <span className="text-sky-300 font-black">OZ-ASM 思考ROM</span>
@@ -1017,8 +1059,8 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
           </div>
         </div>
 
-        {/* RIGHT: 9x7 Tactical Arena */}
-        <div className="flex-1 flex flex-col justify-between p-4 bg-[#0b1018] relative overflow-hidden">
+        {/* RIGHT COCKPIT VIEWPORT: 3D Monster Battle Monitor + Tactical 2D Map */}
+        <div className="flex-1 flex flex-col justify-between p-3 bg-[#0a1019]/88 border-2 border-[#8a6a3b]/85 shadow-[0_0_28px_rgba(0,0,0,0.8)] relative overflow-hidden">
           <div className="grid grid-cols-2 gap-4 shrink-0">
             <div className="bg-black/65 border-2 border-sky-400/60 p-2.5 space-y-1">
               <div className="flex items-center justify-between text-xs font-black">
@@ -1122,8 +1164,17 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
               )}
             </div>
 
-            {/* MAIN STAGE AREA */}
-            <div className="flex-1 min-h-0 relative flex items-center justify-center border-2 border-[#b7894a]/75 bg-[#080d16]/85 overflow-hidden shadow-2xl">
+            {/* MAIN STAGE AREA (Colosseum Backdrop + 3D Monster Battle Space) */}
+            <div className="flex-1 min-h-0 relative flex items-center justify-center border-2 border-[#b7894a]/85 bg-[#060b14] overflow-hidden shadow-[inset_0_0_40px_rgba(0,0,0,0.85)]">
+              <div
+                className="absolute inset-0 bg-cover bg-center opacity-42 pointer-events-none"
+                style={{ backgroundImage: "url('/arena-livehack.jpg')" }}
+              />
+              {/* Cockpit HUD Reticle Corner Brackets */}
+              <div className="absolute top-2 left-2 w-5 h-5 border-t-2 border-l-2 border-sky-400/75 pointer-events-none z-20" />
+              <div className="absolute top-2 right-2 w-5 h-5 border-t-2 border-r-2 border-sky-400/75 pointer-events-none z-20" />
+              <div className="absolute bottom-2 left-2 w-5 h-5 border-b-2 border-l-2 border-sky-400/75 pointer-events-none z-20" />
+              <div className="absolute bottom-2 right-2 w-5 h-5 border-b-2 border-r-2 border-sky-400/75 pointer-events-none z-20" />
               {viewMode === "3D" ? (
                 <>
                   <LiveDuelStage3D
@@ -1139,6 +1190,7 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
                     playerModelPath={playerModelPath}
                     rivalModelPath={rivalModelPath}
                     cameraPreset={cameraPreset}
+                    isPlayerHacked={Boolean(playerHackedAlert)}
                   />
 
                   {/* Subtle Drag Hint */}
@@ -1330,6 +1382,67 @@ export const LiveCodeDuel: React.FC<LiveCodeDuelProps> = ({
           </div>
         </div>
       </div>
+
+      {/* CENTER COCKPIT EMERGENCY INTRUSION WARNING OVERLAY (When Enemy Hacks Player Code!) */}
+      {hackAlertOverlay && (
+        <div className="fixed inset-0 z-[70] pointer-events-none flex items-center justify-center animate-[fadeIn_0.12s_ease-out]">
+          {/* Red Strobe Wash + Scanlines */}
+          <div
+            className="absolute inset-0 animate-pulse"
+            style={{
+              background:
+                "radial-gradient(circle at 50% 50%, rgba(225,29,72,0.18) 0%, rgba(159,18,57,0.58) 70%, rgba(69,10,24,0.82) 100%)",
+            }}
+          />
+          <div
+            className="absolute inset-0 opacity-25"
+            style={{
+              backgroundImage:
+                "repeating-linear-gradient(0deg, rgba(255,255,255,0.22) 0px, rgba(255,255,255,0.22) 1px, transparent 1px, transparent 4px)",
+            }}
+          />
+
+          {/* Dramatic Full-Width Cockpit Warning Banner */}
+          <div className="relative w-full max-w-3xl mx-6 bg-[#18050a]/96 border-y-4 border-rose-500 shadow-[0_0_80px_rgba(244,63,94,0.9)] overflow-hidden">
+            {/* Top Hazard Stripe */}
+            <div
+              className="h-3.5 w-full"
+              style={{
+                backgroundImage:
+                  "repeating-linear-gradient(-45deg, #f43f5e 0px, #f43f5e 16px, #140409 16px, #140409 32px)",
+              }}
+            />
+            <div className="px-8 py-6 flex items-center justify-center gap-6">
+              <div className="relative w-20 h-20 flex items-center justify-center shrink-0">
+                <div className="absolute inset-0 rounded-full bg-rose-600/35 border-2 border-rose-400 animate-ping" />
+                <div className="relative w-16 h-16 rounded-full bg-rose-950 border-2 border-rose-300 flex items-center justify-center shadow-[0_0_24px_rgba(244,63,94,0.9)]">
+                  <AlertTriangle className="w-9 h-9 text-rose-300" />
+                </div>
+              </div>
+              <div className="space-y-1.5 text-left">
+                <div className="text-xs font-mono font-black tracking-[0.28em] text-rose-300">
+                  EMERGENCY ALERT // CODE INTRUSION DETECTED
+                </div>
+                <div className="text-3xl md:text-4xl font-black tracking-wider text-white ps2-text-outline">
+                  敵のハッキングを検知！！
+                </div>
+                <div className="text-sm md:text-base font-black text-amber-200">
+                  思考ROM <span className="font-mono text-rose-300 px-1.5 py-0.5 bg-rose-950 border border-rose-400/70">L{hackAlertOverlay.lineNo}</span> が
+                  <span className="font-mono text-white mx-1">「{hackAlertOverlay.payload}」</span>に改ざんされた！今すぐ修復してROM適用せよ！
+                </div>
+              </div>
+            </div>
+            {/* Bottom Hazard Stripe */}
+            <div
+              className="h-3.5 w-full"
+              style={{
+                backgroundImage:
+                  "repeating-linear-gradient(-45deg, #f43f5e 0px, #f43f5e 16px, #140409 16px, #140409 32px)",
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* ENEMY 1-LINE CODE INJECTION MODAL (When HACK = 100%!) */}
       {isHackModalOpen && (
