@@ -70,7 +70,17 @@ const SHOWCASE_SPECIES: ShowcaseSpec[] = [
   },
 ];
 
-function buildDummyMonster(spec: ShowcaseSpec, index: number): Monster {
+const SHOWCASE_EQUIP_PRESETS = [
+  { head: "head_crown", face: "face_visor", aura: "aura_crystals" },
+  { head: "head_wizard", face: "face_star_glasses", aura: "aura_orbit_stars" },
+  { head: "head_flower_crown", face: "face_blush", aura: "aura_butterfly" },
+  { head: "head_samurai", face: "face_scarf", aura: "aura_blaze_ring" },
+  { head: "head_viking", face: "face_goggles", aura: "aura_shield" },
+  { head: "head_halo", face: "face_monocle", aura: "aura_angel_wings" },
+  { head: "head_tophat", face: "face_bowtie", aura: "aura_cape" },
+];
+
+function buildDummyMonster(spec: ShowcaseSpec, index: number, withEquip = false): Monster {
   return {
     name: `SPEC_0${index + 1}`,
     repoOwner: "RepoFarm",
@@ -98,6 +108,7 @@ function buildDummyMonster(spec: ShowcaseSpec, index: number): Monster {
     size: 5000,
     grade: "A",
     popularity: 80,
+    equipment: withEquip ? SHOWCASE_EQUIP_PRESETS[index % SHOWCASE_EQUIP_PRESETS.length] : undefined,
   };
 }
 
@@ -125,12 +136,16 @@ export const MonsterMotionShowcase: React.FC = () => {
     };
   }, [isSoloTransparent]);
 
+  const isEquippedMode =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("equipped") === "1";
+
   if (isSoloTransparent) {
     const spec = SHOWCASE_SPECIES[parsedSpecies];
     return (
       <div className="w-screen h-screen flex items-center justify-center bg-transparent overflow-hidden select-none">
         <MonsterRenderer
-          monster={buildDummyMonster(spec, parsedSpecies)}
+          monster={buildDummyMonster(spec, parsedSpecies, isEquippedMode)}
           animationState="idle"
           showcaseMotion="walk"
           size={420}

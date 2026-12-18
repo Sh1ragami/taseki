@@ -4,10 +4,18 @@ import './index.css'
 import App from './App.tsx'
 import { GameViewportFrame } from './components/GameViewportFrame.tsx'
 
+const isShowcaseMode =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('showcase') === 'monsters'
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <GameViewportFrame>
+    {isShowcaseMode ? (
       <App />
-    </GameViewportFrame>
+    ) : (
+      <GameViewportFrame>
+        <App />
+      </GameViewportFrame>
+    )}
   </StrictMode>,
 )
